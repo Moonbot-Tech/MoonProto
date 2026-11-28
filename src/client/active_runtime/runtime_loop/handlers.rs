@@ -650,6 +650,10 @@ fn handle_ui_command(
             client.ui_update_version(&version_name, is_release);
             false
         }
+        UiRuntimeCommand::LinuxUpdate { uid, action, revision } => {
+            client.ui_linux_update(uid, action, revision);
+            false
+        }
         UiRuntimeCommand::CoreUpdate { version_name, is_release } => {
             client.ui_core_update(&version_name, is_release);
             false

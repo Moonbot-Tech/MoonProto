@@ -91,3 +91,35 @@ fn targeted_update_requires_complete_new_fields() {
         Some(SettingsEvent::VersionUpdate { .. })
     ));
 }
+
+#[test]
+fn linux_update_request_and_state() {
+    let req = build_linux_update(123, LinuxUpdateAction::Start, 37);
+    assert_eq!((req.len(), req[0], req[11]), (20, 65, 1));
+    assert_eq!(&req[12..], &37i64.to_le_bytes());
+    let mut snapshot = Vec::new();
+    write_header(&mut snapshot, 66, 456);
+    snapshot.extend_from_slice(&123u64.to_le_bytes());
+    write_string(&mut snapshot, "");
+    write_string(&mut snapshot, r#"{"host_id":"a","host":"test","revision":37,"phase":"restoring","count":2,"severity":"critical","checked":1,"check_error":"","severity_error":"","detail":"Core restarted","cores":["one","two"],"events":[{"utc":10,"text":"Core restarted"}]}"#);
+    let mut settings = SettingsState::new();
+    assert!(is_startup_state_payload(&snapshot));
+    let cmd = UICommand::parse(&snapshot).unwrap();
+    assert!(matches!(settings.apply(cmd), Some(SettingsEvent::LinuxUpdate { reply_to: 123, .. })));
+    let state = settings.linux_update.as_ref().unwrap().clone();
+    let mut older = (*state).clone();
+    older.revision -= 1;
+    let stale = settings.apply(UICommand::LinuxUpdate { reply_to: 42, error: "declined".into(), state: older.into() }).unwrap();
+    let mut dispatcher = crate::events::EventDispatcher::default();
+    dispatcher.queue_events([crate::Event::Settings(SettingsEvent::TelegramUpdated), crate::Event::Settings(stale)]);
+    let mut early = dispatcher.startup_linux_events(0);
+    assert!(matches!(early.next(), Some(crate::Event::Settings(SettingsEvent::LinuxUpdate { reply_to: 42, state: s, .. })) if s.revision == 37));
+    assert!(early.next().is_none());
+    drop(early);
+    assert_eq!(dispatcher.queued_event_count(), 1);
+    assert_eq!(state.events.len(), 1);
+    assert_eq!(state.revision, 37);
+    assert_eq!(state.severity, "critical");
+    snapshot.pop();
+    assert!(UICommand::parse(&snapshot).is_none());
+}

@@ -25,7 +25,6 @@ impl<T> AppQueue<T> {
         &self.items
     }
 
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.items.len()
     }
@@ -33,6 +32,10 @@ impl<T> AppQueue<T> {
     #[cfg(test)]
     pub(crate) fn max_len(&self) -> usize {
         self.max_len
+    }
+
+    pub(crate) fn extract_since<'a>(&'a mut self, from: usize, predicate: impl FnMut(&mut T) -> bool + 'a) -> impl Iterator<Item = T> + 'a {
+        self.items.extract_if(from.., predicate)
     }
 
     pub(crate) fn take(&mut self) -> Vec<T> {

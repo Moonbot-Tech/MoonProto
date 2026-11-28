@@ -540,12 +540,14 @@ fn post_init_reconnect_restores_domain_without_second_init_and_reopens_stream_ga
     );
     assert!(
         sent.iter().all(|item| {
-            item.cmd != Command::UI.to_byte()
+            (item.cmd != Command::UI.to_byte() || item.data.first() == Some(&65))
                 && item.cmd != Command::Balance.to_byte()
                 && item.cmd != Command::Strat.to_byte()
         }),
         "reconnect must not repeat unrelated post-init domain requests"
     );
+    assert_eq!(sent.iter().filter(|item| item.cmd == Command::UI.to_byte()
+        && item.data.first() == Some(&65)).count(), 1, "one Linux status pull after authorization");
     let order_pulls = sent
         .iter()
         .filter(|item| item.cmd == Command::Order.to_byte())

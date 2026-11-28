@@ -52,7 +52,17 @@ pub(super) fn runtime_loop(
         #[cfg(any(test, feature = "diagnostics"))]
         let command_drain_start = crate::client::thread_cpu::ProfileTimer::start();
         let (stop, changed) = if startup.is_some() {
-            drain_commands_during_startup(rx, deferred_commands)
+            let result = drain_commands_during_startup(rx, deferred_commands);
+            if client.is_authorized() {
+                deferred_commands.retain(|cmd| {
+                    if let RuntimeCommand::Ui(UiRuntimeCommand::LinuxUpdate { uid, action, revision }) = cmd {
+                        client.ui_linux_update(*uid, *action, *revision);
+                        return false;
+                    }
+                    true
+                });
+            }
+            result
         } else {
             drain_deferred_and_live_commands(
                 &mut client,
@@ -80,6 +90,7 @@ pub(super) fn runtime_loop(
             break;
         }
 
+        let before = dispatcher.queued_event_count();
         if !run_protocol_step(&mut client, &mut dispatcher, &mut dispatch_buffers) {
             break;
         }
@@ -103,6 +114,10 @@ pub(super) fn runtime_loop(
                     init_api_method,
                     0,
                 );
+            // VPS recovery is independent of exchange login; the normal snapshot still waits for Ready.
+            for event in dispatcher.startup_linux_events(before) {
+                event_sink.emit_domain(event);
+            }
             match init_poll {
                 RuntimeInitPoll::Pending { changed } => changed,
                 RuntimeInitPoll::Ready(_result) => {

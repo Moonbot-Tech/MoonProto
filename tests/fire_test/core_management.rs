@@ -98,3 +98,47 @@ fn fire_test_settings_snapshot() {
     let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
     run_settings_snapshot_check(&cfg, keys);
 }
+
+#[test]
+#[ignore = "live Linux core required; reads saved VPS status without starting maintenance"]
+fn fire_test_linux_update_status() {
+    let _guard = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _loss = ErrEmuGuard::set(0);
+    let mut previous_host = None;
+    for _ in 0..2 {
+        let client = MoonClient::connect(
+            ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+                .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
+            ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
+                .with_connect_timeout(cfg.connect_timeout),
+        ).expect("Linux status: connect");
+        // Queue immediately, including while exchange initialization is still pending.
+        let uid = client.settings().linux_update(moonproto::LinuxUpdateAction::GetState, 0).unwrap();
+        let deadline = Instant::now() + cfg.connect_timeout;
+        let state = 'wait: loop {
+            for event in client.drain_events() {
+                if let Event::Settings(SettingsEvent::LinuxUpdate { reply_to, error, state }) = event {
+                    if reply_to == uid {
+                        assert!(error.is_empty(), "Linux status request failed: {error}");
+                        break 'wait state;
+                    }
+                }
+            }
+            for event in client.drain_lifecycle_events() {
+                if let LifecycleEvent::ConnectFailed { error } = event { panic!("Linux status: {error}"); }
+            }
+            assert!(Instant::now() < deadline, "addressed Linux status timed out");
+            std::thread::sleep(PUMP_SLICE);
+        };
+        assert!(!state.host_id.is_empty());
+        assert!(state.count >= -1 && state.revision >= 0);
+        if let Some(host) = &previous_host { assert_eq!(&state.host_id, host); }
+        previous_host = Some(state.host_id.clone());
+        println!("OK: saved Linux status revision={} phase={} packages={} severity={}",
+            state.revision, state.phase, state.count, state.severity);
+        client.disconnect().unwrap();
+        client.wait_finished().unwrap();
+    }
+}

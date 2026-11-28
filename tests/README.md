@@ -175,11 +175,17 @@ affect pre-existing real orders and have no emulator-only scope. All other full
 profile gates still run, including order fills/sells, report replication, session
 resets, strategy synchronization, loss/reconnect recovery, N2 settings and Streamer.
 
-The N4 order-line check connects a fresh client after cancellation, requests
-one market and all markets, and verifies the retained line's protocol UID,
-original geometry and matching chart IDs. Local tests cover main-thread ownership,
-immutable outgoing pages, reordered/duplicate/missing pages, empty results and
-imported lines sharing an ID.
+The N4 order-line check covers a simple BUY cancellation and a confirmed BUY
+move followed by cancellation. After each case a fresh client requests one
+market and all markets. It verifies the retained main segment, native/protocol
+IDs, known prices and identical geometry in both responses; the moved case also
+requires the actual confirmed price-move figure. Local tests cover main-thread
+ownership, immutable pages, reordered/duplicate/missing pages, both snapshot
+formats, temporary points, empty results and imported figures sharing an ID.
+
+`core_management::fire_test_linux_update_status` checks addressed saved VPS
+status on two fresh Linux connections, including a request queued before Ready.
+It only sends GetState; it does not start or cancel Ubuntu maintenance.
 
 Focused strategy checks on an updated test core (`allow_mutation = true`):
 

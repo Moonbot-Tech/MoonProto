@@ -367,6 +367,14 @@ impl UICommand {
                 enabled: read_bool(payload, &mut pos)?,
             }),
             CMD_CANCEL_ALL_EXCHANGE_BUYS => Some(UICommand::CancelAllExchangeBuys { uid }),
+            CMD_LINUX_STATE => {
+                let reply_to = u64::from_le_bytes(payload.get(pos..pos + 8)?.try_into().ok()?);
+                pos += 8;
+                let error = read_string(payload, &mut pos)?;
+                let data = read_string(payload, &mut pos)?;
+                let state = serde_json::from_str(&data).ok()?;
+                Some(UICommand::LinuxUpdate { reply_to, error, state: std::sync::Arc::new(state) })
+            }
             CMD_ENTRY_PRICE_RANGE => {
                 let market_name = read_string(payload, &mut pos)?;
                 let bounds = payload.get(pos..pos + 24)?;

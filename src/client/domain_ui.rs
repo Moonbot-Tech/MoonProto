@@ -88,6 +88,11 @@ impl Client {
     }
 
     #[doc(hidden)]
+    pub(crate) fn ui_linux_update(&self, uid: u64, action: crate::LinuxUpdateAction, revision: i64) {
+        let raw = crate::commands::ui::build_linux_update(uid, action, revision);
+        self.send_typed_domain_cmd(raw, Command::UI);
+    }
+
     /// Request only this core's update; the result is not a terminal update command.
     pub(crate) fn ui_core_update(&self, version_name: &str, is_release: bool) {
         let raw = crate::commands::ui::build_core_update(rand::random(), version_name, is_release);

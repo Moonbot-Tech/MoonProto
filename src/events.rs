@@ -796,7 +796,6 @@ impl EventDispatcher {
     }
 
     /// Number of currently queued one-shot events.
-    #[cfg(test)]
     pub(crate) fn queued_event_count(&self) -> usize {
         self.queued_events.len()
     }
@@ -808,6 +807,10 @@ impl EventDispatcher {
     #[cfg(test)]
     pub(crate) fn queued_event_max_count(&self) -> usize {
         self.queued_events.max_len()
+    }
+
+    pub(crate) fn startup_linux_events(&mut self, from: usize) -> impl Iterator<Item = Event> + '_ {
+        self.queued_events.extract_since(from, |event| matches!(event, Event::Settings(crate::state::SettingsEvent::LinuxUpdate { .. })))
     }
 
     /// Remove and return events accumulated during one-shot waits.

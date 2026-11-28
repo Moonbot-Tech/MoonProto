@@ -900,6 +900,40 @@ per two seconds across all markets. An application can highlight the affected
 chart briefly (MoonBot uses three seconds). The SDK adds no timer or retained
 notice list. Authoritative order prices still come from normal order updates.
 
+## Ubuntu Updates on the Core's VPS
+
+`client.settings().linux_update(action, revision)` reads the saved update status
+or starts/cancels maintenance. `LinuxUpdateAction::GetState` with revision `0`
+only reads status; it does not run APT. `Start` and `Cancel` use the revision
+displayed to the user when they chose the action.
+
+The returned request UID is echoed in
+`SettingsEvent::LinuxUpdate { reply_to, error, state }`. An empty `error` means
+the action was accepted; completion is reported by subsequent state changes.
+Unsolicited state changes have `reply_to = 0`. The retained value is
+`snapshot.settings().linux_update`. The event carries the full state even before
+`Ready`, so an application can show recovery while exchange login is pending.
+The normal startup failure contract still applies: after `ConnectFailed`, the
+application creates a new client for another connection attempt. A client that
+has already reached Ready keeps reconnecting across core/VPS restarts. An early
+Linux status event does not make an unsuccessful trading Init ready or extend
+its deadlines.
+
+`host_id` identifies the VPS: several cores on one host share one operation.
+`count = -1` means no package-check result yet; `checked` and event `utc` values
+are Unix seconds. `severity` is `critical`, `noncritical`, `unknown` or `none`.
+Keep `check_error` and `severity_error` visible alongside an older saved result.
+`phase`, `detail`, `cores`, `progress` and `events` describe preparation,
+installation and recovery. Progress fields are strings; status revisions can
+increase without a phase change.
+
+Start affects all MoonBot instances on that VPS: preparation stops new entries
+and cancels pending entries, preserving positions and exits. Installation can
+restart cores and the VPS. Cancel is available during preparation; previously
+cancelled entries are not recreated. The SDK sends these actions only when the
+application calls them. Reconnect requests fresh status automatically; use a
+fresh session response before enabling action buttons.
+
 ## Low-Level Parsing
 
 Inside the owned `MoonClient` runtime, UI payloads are parsed and applied to

@@ -78,7 +78,7 @@ pub use builders::build_chart_text_snapshot_for_test;
 #[cfg(test)]
 pub(crate) use builders::build_new_market_notify;
 pub(crate) use builders::{
-    build_core_update, build_settings_snapshot_request, build_moon_stream, build_cancel_all_exchange_buys,
+    build_linux_update, build_core_update, build_settings_snapshot_request, build_moon_stream, build_cancel_all_exchange_buys,
     build_alert_object, build_alert_snapshot_request, build_arb_activate_notify, build_auto_detect,
     build_chart_text_state, build_client_settings, build_emu_trades,
     build_kernel_license_state_request, build_lev_manage, build_logs_subscribe, build_mm_orders_subscribe,
@@ -128,6 +128,48 @@ const CMD_TELEGRAM_STATE: u8 = 36;
 const CMD_MOON_STREAM: u8 = 62;
 const CMD_CANCEL_ALL_EXCHANGE_BUYS: u8 = 63;
 const CMD_ENTRY_PRICE_RANGE: u8 = 64;
+pub(crate) const CMD_LINUX_UPDATE: u8 = 65;
+const CMD_LINUX_STATE: u8 = 66;
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxUpdateAction {
+    GetState = 0,
+    Start = 1,
+    Cancel = 2,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct LinuxUpdateEvent {
+    pub utc: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct LinuxUpdateProgress {
+    pub stage: String,
+    pub percent: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct LinuxUpdateState {
+    #[serde(default)]
+    pub progress: LinuxUpdateProgress,
+    pub host_id: String,
+    pub host: String,
+    pub revision: i64,
+    pub phase: String,
+    pub count: i64,
+    pub severity: String,
+    pub checked: i64,
+    pub check_error: String,
+    pub severity_error: String,
+    pub detail: String,
+    pub cores: Vec<String>,
+    pub events: Vec<LinuxUpdateEvent>,
+}
 
 pub(crate) const NEWS_RELAY_KIND_NEWS: u8 = 0;
 pub(crate) const NEWS_RELAY_KIND_TAGS: u8 = 1;
@@ -139,7 +181,7 @@ pub(crate) fn is_startup_state_payload(payload: &[u8]) -> bool {
     matches!(payload.first(), Some(
         &CMD_RUNTIME_STATE | &CMD_KERNEL_LICENSE_STATE | &CMD_PROFIT_STATE
         | &CMD_NEWS_RELAY | &CMD_NEWS_HISTORY | &CMD_HL_REQUEST_LIMIT_STATE
-        | &CMD_PROBLEMS_STATE | &CMD_PROBLEM_NOTIFY | &CMD_TELEGRAM_STATE | &58 | &61
+        | &CMD_PROBLEMS_STATE | &CMD_PROBLEM_NOTIFY | &CMD_TELEGRAM_STATE | &CMD_LINUX_STATE | &58 | &61
     ))
 }
 
@@ -2036,6 +2078,7 @@ pub struct KernelLicenseStateCommand {
 
 #[derive(Debug, Clone)]
 pub enum UICommand {
+    LinuxUpdate { reply_to: u64, error: String, state: std::sync::Arc<LinuxUpdateState> },
     TelegramState(std::sync::Arc<crate::state::TelegramState>),
     WatchDogState(std::sync::Arc<crate::state::WatchDogState>),
     ServiceSettingsResult(std::sync::Arc<crate::state::ServiceSettingsResult>),

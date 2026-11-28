@@ -161,6 +161,14 @@ pub(crate) fn build_logs_subscribe(uid: u64, subscribe: bool) -> Vec<u8> {
     out
 }
 
+pub(crate) fn build_linux_update(uid: u64, action: LinuxUpdateAction, revision: i64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(20);
+    write_header(&mut out, CMD_LINUX_UPDATE, uid);
+    out.push(action as u8);
+    out.extend_from_slice(&revision.to_le_bytes());
+    out
+}
+
 /// CmdId=6 `TUpdateVersionCommand`.
 ///
 /// Low-level wire builder. Prefer [`crate::Client::ui_update_version`] when a

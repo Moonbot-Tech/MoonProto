@@ -21,7 +21,8 @@ pub struct CoreCompatibility {
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
         minimum_core_version: "7.73 N4",
-        comment: "7.73 N4 adds on-demand snapshots of existing order lines for one or all core markets, including their full geometry. \
+        comment: "7.73 N4 adds on-demand snapshots of existing order lines for one or all core markets: main segments, confirmed moves and temporary endpoints. \
+                  Linux builds also provide saved Ubuntu update status and host-wide maintenance controls. \
                   7.73 N2 adds cancel_buys_on_exit and manual entry-price correction notices. \
                   Older cores do not act on the exit setting or send these notices. \
                   N2 adds orders().force_cancel() for a selected active order; older cores ignore this request. \

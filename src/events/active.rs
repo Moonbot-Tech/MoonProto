@@ -233,6 +233,7 @@ impl EventDispatcher {
             // ring first; live frames that overtake the sliced history are then
             // merged after that history by NewsState::apply_history.
             self.news.clear_for_hard_session();
+            self.settings.linux_update = None;
             self.settings.problems = Default::default();
             self.settings.telegram = None;
             self.settings.watchdogs = None;

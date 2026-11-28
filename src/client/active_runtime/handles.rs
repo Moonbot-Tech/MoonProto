@@ -1143,6 +1143,13 @@ impl MoonSettings<'_> {
         }))
     }
 
+    /// Get the saved Ubuntu status, or submit a host-wide operation against its displayed revision.
+    pub fn linux_update(&self, action: crate::LinuxUpdateAction, revision: i64) -> Result<u64, MoonClientError> {
+        let uid = rand::random();
+        self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::LinuxUpdate { uid, action, revision }))?;
+        Ok(uid)
+    }
+
     /// Download a settings ZIP without stopping the source core.
     /// The destination must not exist. Chunks, retries and SHA-256 verification
     /// are handled by the library. Completion is `SettingsSnapshotDownloaded`.

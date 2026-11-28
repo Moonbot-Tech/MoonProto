@@ -71,6 +71,7 @@ pub struct SettingsState {
     pub problems: super::ProblemsState,
     /// Last full Telegram snapshot. Treat it as stale while the core is disconnected.
     pub telegram: Option<std::sync::Arc<super::TelegramState>>,
+    pub linux_update: Option<std::sync::Arc<crate::LinuxUpdateState>>,
     pub watchdogs: Option<std::sync::Arc<super::WatchDogState>>,
     /// Raw `TDateTime` days for diagnostics/parity tests.
     ///
@@ -88,6 +89,7 @@ pub enum SettingsEvent {
     /// Full Telegram snapshot replaced. This is not an acknowledgement of an action.
     TelegramUpdated,
     WatchDogsUpdated,
+    LinuxUpdate { reply_to: u64, error: String, state: std::sync::Arc<crate::LinuxUpdateState> },
     ServiceSettingsApplied(std::sync::Arc<super::ServiceSettingsResult>),
     /// A fresh full settings snapshot was applied.
     ClientSettingsUpdated,
@@ -342,6 +344,16 @@ impl SettingsState {
                 Some(SettingsEvent::HyperliquidRequestLimitUpdated)
             }
 
+            UICommand::LinuxUpdate { reply_to, error, state } => {
+                let current = match &self.linux_update {
+                    Some(old) if old.host_id == state.host_id && old.revision > state.revision => old.clone(),
+                    _ => {
+                        self.linux_update = Some(state.clone());
+                        state
+                    }
+                };
+                Some(SettingsEvent::LinuxUpdate { reply_to, error, state: current })
+            }
             UICommand::WatchDogState(state) => {
                 if self.watchdogs.as_ref().is_some_and(|old| old.revision > state.revision) {
                     return None;
