@@ -17,7 +17,7 @@
 pub(crate) mod account;
 pub(crate) mod balances;
 pub(crate) mod order_lines;
-pub use order_lines::{OrderLine, OrderLinePoint, OrderLinesEvent, OrderLinesTicket};
+pub use order_lines::{OrderLine, OrderLinePoint, OrderLineSegment, OrderLinesEvent, OrderLinesTicket};
 pub(crate) mod chart_ui;
 pub(crate) mod coin_card_candles;
 pub(crate) mod epoch;

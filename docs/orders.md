@@ -291,8 +291,9 @@ for the request timing, inherited lines, rendering, and local-cache contract.
 
 ## Existing Core Order Lines
 
-MoonBot 7.73 N4 can return the order lines that it currently retains on its
-charts, including the original price moves. Request one market or all markets:
+MoonBot 7.73 N4 can return both layers of the order lines currently on its
+charts: main order segments and the original price-move figures. Request one
+market or all markets:
 
 ```rust
 let one = client.orders().request_lines(Some("BTCUSDT"))?;
@@ -300,31 +301,42 @@ let all = client.orders().request_lines(None)?;
 ```
 
 Both calls return immediately. Match the returned `OrderLinesTicket` with
-`Event::OrderLines(OrderLinesEvent::Ready { ticket, lines })` or `Failed`.
+`Event::OrderLines(OrderLinesEvent::Ready { ticket, segments, lines })` or `Failed`.
 The SDK handles page reordering and repeats and publishes only a complete
 snapshot. An empty `Ready` is a valid empty result. Missing pages or a failed
 request produce `Failed`, not a partial set of lines. Requests are independent;
 there is no automatic subscription or background history download.
 
-Each `OrderLine` has the core's `line_id`, its market/exchange/base
+`segments` contains `OrderLineSegment` records: the horizontal main segment at
+`mean_price`, from `create_time` to `close_time`. An open segment has no close
+time and extends to the chart's current time. The flags `is_closed`, `canceled`
+and `is_short` describe its state. A simple cancelled order needs this segment
+even when it has no price-move figure. `segments = None` means the response
+contains figures only; `Some([])` means the core returned an empty segment set.
+The SDK negotiates the snapshot format automatically.
+
+Each `OrderLine` figure has the core's `line_id`, its market/exchange/base
 currency, buy/sell type, stop marker and full `points` in UTC milliseconds with
 `f64` prices. `order_uid`, when present, links it to the live MoonProto order;
 `native_order_id` is the core's separate order-leg ID. Match by `(order_uid, order_type)` when
 combining snapshots with live order legs. Existing figures without a protocol
 link still have their `line_id`. Points use the core's original
-[order-line geometry](reports.md#geometry), including price moves.
+[order-line geometry](reports.md#geometry), including price moves. The optional
+`temporary_point` is the current move attempt, separate from confirmed points.
+Main segments and figures complement each other; draw both layers. When no live
+UID is available, native IDs identify the leg within its market and order type.
 
 Apply each complete snapshot as a replacement for the requested market, or for
 all markets when requesting all lines. Do not append repeated snapshots or merge
 by `line_id`: importing chart figures on the core can produce different geometries
 with the same ID, and the snapshot preserves both.
 
-The core collects the snapshot entirely on its main thread and passes only
+The core collects both chart layers entirely on its main thread and passes only
 immutable bytes to transport. Pages are bounded by the Sliced payload size;
 a long line can cross page boundaries. The SDK reads the assembled pages without
 first concatenating them into another full byte buffer.
 
-This API reads existing chart objects. It does not create an additional history,
+This API reads existing chart data. It does not create an additional history,
 retain cancelled orders separately, or write an archive to disk. Availability is
 whatever the core still has when it handles the request. Its normal chart cleanup
 continues unchanged: in release builds it trims unprotected lines to 50 buys and

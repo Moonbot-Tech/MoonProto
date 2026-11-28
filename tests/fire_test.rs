@@ -8135,35 +8135,10 @@ fn run_sol_order_cancel_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session)
         FireOrderMode::Exchange => ensure_server_real_order_mode(cfg, a, b),
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_sol_order_cancel_gate_body(a, b, cfg.order_mode, false);
-        let uid = run_sol_order_cancel_gate_body(a, b, cfg.order_mode, true);
-        let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
-        let mut late = Session::connect("Order-lines-late", cfg, keys, None);
-        let one = late.client.orders().request_lines(Some(FIRETEST_SOL_CANCEL_MARKET)).unwrap();
-        let all = late.client.orders().request_lines(None).unwrap();
-        let mut replies = std::collections::HashMap::new();
-        let mut examined = 0;
-        assert!(pump_pair_until_sessions(a, &mut late, cfg.connect_timeout, "existing core order lines", |_, s| {
-            for event in &s.order_line_events[examined..] {
-                match event {
-                    moonproto::OrderLinesEvent::Ready { ticket, lines } => {
-                        assert!(!replies.contains_key(&ticket.request_id), "duplicate snapshot completion");
-                        replies.insert(ticket.request_id, Arc::clone(lines));
-                    }
-                    moonproto::OrderLinesEvent::Failed { ticket, error } => panic!("{ticket:?}: {error}"),
-                }
-            }
-            examined = s.order_line_events.len();
-            replies.contains_key(&one.request_id) && replies.contains_key(&all.request_id)
-        }), "existing-line snapshots did not complete");
-        let selected = &replies[&one.request_id];
-        assert!(selected.iter().all(|line| line.market == FIRETEST_SOL_CANCEL_MARKET));
-        let cancelled = selected.iter().find(|line| line.order_uid == Some(uid))
-            .expect("the core's retained cancelled line must carry the live order UID");
-        assert!(cancelled.points.len() >= 4, "order moves must remain in the retained geometry");
-        let all_lines = &replies[&all.request_id];
-        assert!(all_lines.iter().any(|line| line == cancelled), "both requests must preserve the cancelled line's full geometry");
-        println!("OK: existing core lines recovered by late client for one/all markets; uid={uid}");
+        for moved in [false, true] {
+            let probe = run_sol_order_cancel_gate_body(a, b, cfg.order_mode, moved);
+            check_cancelled_order_lines(cfg, a, &probe);
+        }
     }));
     a.end_order_state_capture();
     b.end_order_state_capture();
@@ -8173,7 +8148,71 @@ fn run_sol_order_cancel_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session)
     }
 }
 
-fn run_sol_order_cancel_gate_body(a: &mut Session, b: &mut Session, mode: FireOrderMode, second_pass: bool) -> u64 {
+struct CancelledOrderProbe {
+    uid: u64,
+    native_id: i64,
+    started_at: MoonTime,
+    initial_price: f64,
+    final_price: f64,
+    moved: bool,
+}
+
+fn check_cancelled_order_lines(cfg: &FireConfig, a: &mut Session, probe: &CancelledOrderProbe) {
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let mut late = Session::connect("Order-lines-late", cfg, keys, None);
+    let one = late.client.orders().request_lines(Some(FIRETEST_SOL_CANCEL_MARKET)).unwrap();
+    let all = late.client.orders().request_lines(None).unwrap();
+    let mut replies = std::collections::HashMap::new();
+    let mut examined = 0;
+    assert!(pump_pair_until_sessions(a, &mut late, cfg.connect_timeout, "existing core order lines", |_, s| {
+        for event in &s.order_line_events[examined..] {
+            match event {
+                moonproto::OrderLinesEvent::Ready { ticket, lines, segments } => {
+                    assert!(replies.insert(ticket.request_id, (Arc::clone(lines), segments.clone())).is_none(),
+                        "duplicate snapshot completion");
+                }
+                moonproto::OrderLinesEvent::Failed { ticket, error } => panic!("{ticket:?}: {error}"),
+            }
+        }
+        examined = s.order_line_events.len();
+        replies.contains_key(&one.request_id) && replies.contains_key(&all.request_id)
+    }), "existing-line snapshots did not complete");
+    let (lines, segments) = &replies[&one.request_id];
+    let segments = segments.as_ref().expect("updated core must return both chart layers");
+    assert!(lines.iter().all(|line| line.market == FIRETEST_SOL_CANCEL_MARKET));
+    assert!(segments.iter().all(|segment| segment.market == FIRETEST_SOL_CANCEL_MARKET));
+    let segment = segments.iter().find(|segment| segment.order_uid == Some(probe.uid)
+        && segment.native_order_id == probe.native_id && segment.order_type == OrderType::Buy)
+        .expect("cancelled BUY must retain its main segment and both identities");
+    assert!(segment.is_closed && segment.canceled && !segment.is_short);
+    assert!(price_is_close_enough(segment.mean_price, probe.final_price));
+    let closed = segment.close_time.expect("cancelled segment must have an end");
+    assert!(segment.create_time <= closed);
+    assert!(segment.create_time.unix_millis() >= probe.started_at.unix_millis() - 30_000);
+    assert!(closed.unix_millis() <= MoonTime::now().unix_millis() + 30_000);
+    let figures: Vec<_> = lines.iter().filter(|line| line.order_uid == Some(probe.uid)
+        && line.order_type == OrderType::Buy).collect();
+    if probe.moved {
+        let trace = figures.iter().find(|line| line.points.len() >= 4).expect("confirmed move must retain its figure");
+        assert_eq!((trace.points.len() - 1) % 3, 0);
+        for expected in [probe.initial_price, probe.final_price] {
+            assert!(trace.points.iter().any(|point| price_is_close_enough(point.price, expected)),
+                "confirmed geometry lost actual order price {expected}: {:?}", trace.points);
+        }
+        for part in trace.points.windows(4).step_by(3) {
+            assert!(part[0].time <= part[1].time);
+            assert_eq!(part[1].time, part[3].time);
+        }
+    } else {
+        assert!(figures.iter().all(|line| line.points.len() <= 1), "unmoved BUY must not invent price moves");
+    }
+    let (all_lines, all_segments) = &replies[&all.request_id];
+    assert!(all_segments.as_ref().unwrap().contains(segment));
+    for figure in figures { assert!(all_lines.contains(figure), "one/all must preserve every figure exactly"); }
+    println!("OK: late client recovered main segment and actual geometry for one/all markets; uid={} moved={}", probe.uid, probe.moved);
+}
+
+fn run_sol_order_cancel_gate_body(a: &mut Session, b: &mut Session, mode: FireOrderMode, second_pass: bool) -> CancelledOrderProbe {
     let emulator = mode == FireOrderMode::Emulator;
     a.begin_order_state_capture();
     b.begin_order_state_capture();
@@ -8197,6 +8236,7 @@ fn run_sol_order_cancel_gate_body(a: &mut Session, b: &mut Session, mode: FireOr
         )
     });
     let price = ask * (1.0 - FIRETEST_SOL_CANCEL_DISCOUNT);
+    let mut probe = CancelledOrderProbe { uid: 0, native_id: 0, started_at: MoonTime::now(), initial_price: price, final_price: price, moved: second_pass };
     let baseline = active_balance_probe(a, market);
     let before_uids = a
         .state_snapshot()
@@ -8217,138 +8257,162 @@ fn run_sol_order_cancel_gate_body(a: &mut Session, b: &mut Session, mode: FireOr
 
     let start = Instant::now();
     let mut server_uid = None;
-    let mut cancel_event_from = None;
-    let mut logged_waiting_for_local_order = false;
-    while start.elapsed() < FIRETEST_SOL_CANCEL_TIMEOUT {
-        a.pump(PUMP_SLICE);
-        b.pump(PUMP_SLICE);
-        let st = a.snapshot();
-        if server_uid.is_none() {
-            let candidates = matching_new_order_uids(
-                a,
-                &before_uids,
-                market,
-                false,
-                price,
-                FIRETEST_ORDER_SIZE_USD,
-                emulator,
-            );
-            assert!(
-                candidates.len() <= 1,
-                "FireTest SOL order cancel: ambiguous matching {market} orders {candidates:?}; new_market_orders=[{}]",
-                describe_new_market_orders(a, &before_uids, market)
-            );
-            server_uid = candidates.first().copied();
-        }
-        if let Some(uid) = server_uid {
-            let local_status = st.order_status_by_uid.get(&uid).copied();
-            if second_pass && local_status == Some(OrderWorkerStatus::None) {
-                continue; // Force cancellation and the exchange sweep need an active leg.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut cancel_event_from = None;
+        let mut logged_waiting_for_local_order = false;
+        while start.elapsed() < FIRETEST_SOL_CANCEL_TIMEOUT {
+            a.pump(PUMP_SLICE);
+            b.pump(PUMP_SLICE);
+            let st = a.snapshot();
+            if server_uid.is_none() {
+                let candidates = matching_new_order_uids(
+                    a,
+                    &before_uids,
+                    market,
+                    false,
+                    price,
+                    FIRETEST_ORDER_SIZE_USD,
+                    emulator,
+                );
+                assert!(
+                    candidates.len() <= 1,
+                    "FireTest SOL order cancel: ambiguous matching {market} orders {candidates:?}; new_market_orders=[{}]",
+                    describe_new_market_orders(a, &before_uids, market)
+                );
+                server_uid = candidates.first().copied();
             }
-            if local_status.is_none() {
-                if !logged_waiting_for_local_order {
-                    println!(
-                        "FIRETEST SOL order cancel: server uid={uid} is known, waiting for local ActiveLib order state before cancel"
-                    );
-                    logged_waiting_for_local_order = true;
+            if let Some(uid) = server_uid {
+                let local_status = st.order_status_by_uid.get(&uid).copied();
+                if local_status == Some(OrderWorkerStatus::None) {
+                    continue; // The chart test needs a placed order, not an intent cancelled before placement.
                 }
-                continue;
+                if local_status.is_none() {
+                    if !logged_waiting_for_local_order {
+                        println!(
+                            "FIRETEST SOL order cancel: server uid={uid} is known, waiting for local ActiveLib order state before cancel"
+                        );
+                        logged_waiting_for_local_order = true;
+                    }
+                    continue;
+                }
+                assert!(
+                    local_status == Some(OrderWorkerStatus::BuySet),
+                    "SOL order uid={uid} unexpectedly left BuySet before cancellation: {local_status:?}"
+                );
+                let before = a.state_snapshot().orders().get(uid).unwrap().buy_order;
+                probe.initial_price = before.actual_price;
+                if second_pass {
+                    let target = before.actual_price * 0.98;
+                    assert!(a.replace_order(uid, target), "queue actual BUY move before cancellation");
+                    assert!(pump_pair_until_sessions(a, b, FIRETEST_SOL_CANCEL_TIMEOUT, "confirmed BUY move", |a, b| {
+                        [a, b].into_iter().all(|s| s.state_snapshot().orders().get(uid).is_some_and(|order|
+                            order.status == OrderWorkerStatus::BuySet && price_is_close_enough(order.buy_order.actual_price, target)))
+                    }), "BUY move must be confirmed by both clients before cancellation");
+                }
+                let placed = a.state_snapshot().orders().get(uid).unwrap().buy_order;
+                probe.uid = uid;
+                probe.native_id = placed.int_id;
+                probe.final_price = placed.actual_price;
+                if second_pass {
+                    match mode {
+                        FireOrderMode::Exchange => a.client.trade().cancel_all_exchange_buys()
+                            .expect("queue exchange-wide entry cancellation"),
+                        FireOrderMode::Emulator => a.client.orders().force_cancel(uid)
+                            .expect("queue forced cancellation of the emulator fixture"),
+                    }
+                } else {
+                    assert!(a.cancel_order(uid),
+                        "cancel_order did not pass Delphi local gate for uid={uid} status={local_status:?}");
+                }
+                cancel_event_from = Some((a.order_state_event_count(), b.order_state_event_count()));
+                println!(
+                    "FIRETEST SOL order cancel: server uid={} arrived after {:.2}s; cancel queued after placement/move verification",
+                    uid,
+                    start.elapsed().as_secs_f64()
+                );
+                break;
             }
-            assert!(
-                matches!(
-                    local_status,
-                    Some(
-                        OrderWorkerStatus::None
-                            | OrderWorkerStatus::BuySet
-                            | OrderWorkerStatus::SellSet
-                    )
-                ),
-                "SOL order uid={uid} reached non-cancelable local status {local_status:?} before FireTest cancel"
+        }
+
+        let Some(server_uid) = server_uid else {
+            panic!(
+                "FireTest SOL order cancel: server order uid for {market} did not arrive within {:?}",
+                FIRETEST_SOL_CANCEL_TIMEOUT
             );
-            if second_pass {
-                match mode {
-                    FireOrderMode::Exchange => a.client.trade().cancel_all_exchange_buys()
-                        .expect("queue exchange-wide entry cancellation"),
-                    FireOrderMode::Emulator => a.client.orders().force_cancel(uid)
-                        .expect("queue forced cancellation of the emulator fixture"),
+        };
+        let Some((a_cancel_event_from, b_cancel_event_from)) = cancel_event_from else {
+            panic!("FireTest order uid={server_uid} did not reach a cancellable active state");
+        };
+
+        let cancel_start = Instant::now();
+        let removed = loop {
+            if cancel_start.elapsed() >= FIRETEST_SOL_CANCEL_TIMEOUT {
+                break false;
+            }
+            a.pump(PUMP_SLICE);
+            b.pump(PUMP_SLICE);
+            let terminal_a = captured_order_state_since(a, a_cancel_event_from, server_uid, |event| {
+                event.status == OrderWorkerStatus::BuyCancel && event.job_is_done
+            });
+            let terminal_b = captured_order_state_since(b, b_cancel_event_from, server_uid, |event| {
+                event.status == OrderWorkerStatus::BuyCancel && event.job_is_done
+            });
+            if !order_is_present(a, server_uid)
+                && !order_is_present(b, server_uid)
+                && terminal_a
+                && terminal_b
+            {
+                let current = active_balance_probe(a, market);
+                println!(
+                    "FIRETEST SOL order cancel: terminal BuyCancel broadcast and order removed from both clients after {:.2}s uid={} current_balance=[{}]",
+                    cancel_start.elapsed().as_secs_f64(),
+                    server_uid,
+                    current.summary()
+                );
+                break true;
+            }
+            if matches!(
+                a.snapshot().order_status_by_uid.get(&server_uid).copied(),
+                Some(OrderWorkerStatus::BuyDone | OrderWorkerStatus::SellDone)
+            ) {
+                panic!(
+                    "FireTest SOL order cancel: uid={server_uid} unexpectedly filled/closed; limit was 5% below market"
+                );
+            }
+        };
+        assert!(
+            removed,
+            "FireTest SOL order cancel: {market} order uid={server_uid} did not broadcast terminal BuyCancel and disappear from both clients within {:?}; A.events=[{}] B.events=[{}]",
+            FIRETEST_SOL_CANCEL_TIMEOUT,
+            describe_captured_order_states(a, server_uid),
+            describe_captured_order_states(b, server_uid)
+        );
+        assert_balance_stream_seen(a);
+        assert_balance_stream_seen(b);
+        println!("OK: SOL order created, canceled and removed in {} mode; balance stream observed independently", mode.as_str());
+        if second_pass {
+            println!("OK: {} reached both clients", if emulator { "forced emulator cancellation" } else { "exchange-wide entry cancellation" });
+        }
+        probe
+    }));
+    match result {
+        Ok(probe) => probe,
+        Err(error) => {
+            if let Some(uid) = server_uid {
+                let entry = a.state_snapshot().orders().get(uid).is_some_and(|order|
+                    matches!(order.status, OrderWorkerStatus::None | OrderWorkerStatus::BuySet));
+                if entry {
+                    let _ = a.cancel_order(uid);
+                    let removed = pump_pair_until_sessions(a, b, FIRETEST_SOL_CANCEL_TIMEOUT, "failed BUY fixture cleanup",
+                        |a, b| !order_is_present(a, uid) && !order_is_present(b, uid));
+                    eprintln!("FIRETEST failed BUY fixture cleanup uid={uid} removed={removed}");
                 }
             } else {
-                assert!(a.cancel_order(uid),
-                    "cancel_order did not pass Delphi local gate for uid={uid} status={local_status:?}");
+                let _ = cancel_if_known(a, &before_uids, market, price, emulator);
             }
-            cancel_event_from = Some((a.order_state_event_count(), b.order_state_event_count()));
-            println!(
-                "FIRETEST SOL order cancel: server uid={} arrived after {:.2}s; cancel queued immediately",
-                uid,
-                start.elapsed().as_secs_f64()
-            );
-            break;
+            std::panic::resume_unwind(error);
         }
     }
-
-    let Some(server_uid) = server_uid else {
-        let _ = cancel_if_known(a, &before_uids, market, price, emulator);
-        panic!(
-            "FireTest SOL order cancel: server order uid for {market} did not arrive within {:?}",
-            FIRETEST_SOL_CANCEL_TIMEOUT
-        );
-    };
-    let Some((a_cancel_event_from, b_cancel_event_from)) = cancel_event_from else {
-        let _ = cancel_if_known(a, &before_uids, market, price, emulator);
-        panic!("FireTest order uid={server_uid} did not reach a cancellable active state");
-    };
-
-    let cancel_start = Instant::now();
-    let removed = loop {
-        if cancel_start.elapsed() >= FIRETEST_SOL_CANCEL_TIMEOUT {
-            break false;
-        }
-        a.pump(PUMP_SLICE);
-        b.pump(PUMP_SLICE);
-        let terminal_a = captured_order_state_since(a, a_cancel_event_from, server_uid, |event| {
-            event.status == OrderWorkerStatus::BuyCancel && event.job_is_done
-        });
-        let terminal_b = captured_order_state_since(b, b_cancel_event_from, server_uid, |event| {
-            event.status == OrderWorkerStatus::BuyCancel && event.job_is_done
-        });
-        if !order_is_present(a, server_uid)
-            && !order_is_present(b, server_uid)
-            && terminal_a
-            && terminal_b
-        {
-            let current = active_balance_probe(a, market);
-            println!(
-                "FIRETEST SOL order cancel: terminal BuyCancel broadcast and order removed from both clients after {:.2}s uid={} current_balance=[{}]",
-                cancel_start.elapsed().as_secs_f64(),
-                server_uid,
-                current.summary()
-            );
-            break true;
-        }
-        if matches!(
-            a.snapshot().order_status_by_uid.get(&server_uid).copied(),
-            Some(OrderWorkerStatus::BuyDone | OrderWorkerStatus::SellDone)
-        ) {
-            panic!(
-                "FireTest SOL order cancel: uid={server_uid} unexpectedly filled/closed; limit was 5% below market"
-            );
-        }
-    };
-    if !removed { let _ = cancel_if_known(a, &before_uids, market, price, emulator); }
-    assert!(
-        removed,
-        "FireTest SOL order cancel: {market} order uid={server_uid} did not broadcast terminal BuyCancel and disappear from both clients within {:?}; A.events=[{}] B.events=[{}]",
-        FIRETEST_SOL_CANCEL_TIMEOUT,
-        describe_captured_order_states(a, server_uid),
-        describe_captured_order_states(b, server_uid)
-    );
-    assert_balance_stream_seen(a);
-    assert_balance_stream_seen(b);
-    println!("OK: SOL order created, canceled and removed in {} mode; balance stream observed independently", mode.as_str());
-    if second_pass {
-        println!("OK: {} reached both clients", if emulator { "forced emulator cancellation" } else { "exchange-wide entry cancellation" });
-    }
-    server_uid
 }
 
 #[test]
