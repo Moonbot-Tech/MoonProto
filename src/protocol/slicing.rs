@@ -8,7 +8,7 @@ use super::payload::Payload;
 ///
 /// Block 0 additionally contains: cmd:u8 before the data.
 /// Reassembly: sort by BlockNum, strip SliceHeader from each, extract cmd from block 0.
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 #[cfg(feature = "diagnostic-trace")]
 use std::sync::OnceLock;
 use zerocopy::byteorder::little_endian::{U16 as LeU16, U32 as LeU32};
@@ -134,6 +134,7 @@ pub(crate) struct SlicedData {
     block_payloads: Vec<u8>,
     received_count: usize,
     completion_returned: bool,
+    last_progress_ms: i64,
     pub(crate) ack_flags: [u8; 32], // TMoonProtoFlag256 = set of byte = 32 bytes
     pub(crate) dup_count: u8,       // DupCount (matches IntStruct.pas:539)
 }
@@ -148,6 +149,7 @@ impl SlicedData {
             block_payloads: Vec::new(),
             received_count: 0,
             completion_returned: false,
+            last_progress_ms: 0,
             ack_flags: [0u8; 32],
             dup_count: 0,
         }
@@ -280,23 +282,24 @@ pub(crate) struct SlicingReceiver {
     unique_payload_bytes: u64,
     duplicate_blocks: u64,
     last_progress_ms: Option<i64>,
-    /// B-09 fix: fixed LAST_RECVD_BUF_SIZE — typed as an array,
-    /// `Box<[..; N]>` so we don't put 16KB on the stack (Client creation doesn't blow the stack),
-    /// but the size is known at compile-time → bounds checks are eliminated.
-    last_recvd_ts: Box<[i64; LAST_RECVD_BUF_SIZE]>,
+    completed: Box<CompletedDatagrams>,
     last_online: i64,
     last_cleaned_received: i64,
 }
 
-// Delphi `LastRecvdBufSize` (MoonProtoIntStruct.pas). Bumped 2048 -> 4096 to
-// match the production core: x2 headroom against Sliced-dedup slot collisions
-// (ceiling ~455 datagrams/s within the 9s window; real Sliced-rate is
-// units-tens/s).
+// Completed messages use the core's bounded ring. Another full number in the
+// same slot replaces its previous mark; active assemblies do not use this ring.
 const LAST_RECVD_BUF_SIZE: usize = 4096;
 const TIME_WHEN_CAN_RECEIVE_RPT: i64 = 9000; // ms
-                                             // Client time is monotonic milliseconds since `Client::new`, so `0` is a valid
-                                             // early timestamp. A never-seen slot must sit outside the duplicate window.
+const SLICED_PROGRESS_TIMEOUT_MS: i64 = 60_000;
+// Client time is monotonic milliseconds since creation; completion at zero is valid.
 const NEVER_RECEIVED_MS: i64 = -TIME_WHEN_CAN_RECEIVE_RPT - 1;
+
+// Parallel arrays add only two bytes per slot and share one allocation.
+struct CompletedDatagrams {
+    times: [i64; LAST_RECVD_BUF_SIZE],
+    numbers: [u16; LAST_RECVD_BUF_SIZE],
+}
 
 impl Default for SlicingReceiver {
     fn default() -> Self {
@@ -312,7 +315,9 @@ impl SlicingReceiver {
             unique_payload_bytes: 0,
             duplicate_blocks: 0,
             last_progress_ms: None,
-            last_recvd_ts: Box::new([NEVER_RECEIVED_MS; LAST_RECVD_BUF_SIZE]),
+            completed: Box::new(CompletedDatagrams {
+                times: [NEVER_RECEIVED_MS; LAST_RECVD_BUF_SIZE], numbers: [0; LAST_RECVD_BUF_SIZE],
+            }),
             last_online: 0,
             last_cleaned_received: 0,
         }
@@ -367,17 +372,6 @@ impl SlicingReceiver {
         }
     }
 
-    /// Check if this is a "new" datagram (not recently seen).
-    /// Matches TMoonProtoClient.IsNewDatagram.
-    fn is_new_datagram(&mut self, num: u16) -> bool {
-        let idx = (num as usize) % LAST_RECVD_BUF_SIZE;
-        let is_new = (self.last_online - self.last_recvd_ts[idx]).abs() > TIME_WHEN_CAN_RECEIVE_RPT;
-        if is_new {
-            self.last_recvd_ts[idx] = self.last_online;
-        }
-        is_new
-    }
-
     /// Process an incoming MPC_Sliced packet payload (after outer header strip).
     /// Returns: (Option<(datagram_num, cmd, data, dup_count, blocks_count)>, ack_bytes).
     ///
@@ -414,56 +408,37 @@ impl SlicingReceiver {
         let datagram_num = hdr.datagram_num;
         let mut action = "existing";
 
-        // Check if this is a new datagram number
-        if self.is_new_datagram(datagram_num) {
-            action = "new";
-            // Remove any old entry with same number
-            self.receiving.remove(&datagram_num);
-            // Create new SlicedData
-            self.receiving.insert(
-                datagram_num,
-                SlicedData::new(datagram_num, hdr.max_block_num),
-            );
-        } else if !self.receiving.contains_key(&datagram_num) {
-            // Not new, not in receiving → already completed, send full ACK
-            self.duplicate_blocks = self.duplicate_blocks.saturating_add(1);
-            let flags = [0xFFu8; 32]; // SetAllFlags
-            let ack = build_ack_bytes(&flags, datagram_num, ack_session);
-            if trace {
-                eprintln!(
-                    "[slice-rx] t={} d={} b={}/{} len={} action=already-complete-full-ack",
-                    self.last_online,
-                    datagram_num,
-                    hdr.block_num,
-                    hdr.max_block_num,
-                    block_data.len()
-                );
+        // Incomplete assemblies are independent of the completed-message ring.
+        let sliced = match self.receiving.entry(datagram_num) {
+            Entry::Occupied(mut entry) => {
+                if entry.get().blocks_count != hdr.max_block_num as usize + 1 {
+                    action = "recreate-maxblock-change";
+                    entry.insert(SlicedData::new(datagram_num, hdr.max_block_num));
+                }
+                entry.into_mut()
             }
-            return (None, ack);
-        } else {
-            // Existing entry — check if MaxBlockNum matches (recreate if mismatch)
-            let existing = self.receiving.get(&datagram_num).unwrap();
-            // D-V2-13 fix: saturating_sub guards against theoretical underflow if blocks_count=0.
-            // Logically blocks_count = max_block_num+1, minimum 1 — but the guard is defensive
-            // in case of a code change further down the stack.
-            if existing.blocks_count.saturating_sub(1) != hdr.max_block_num as usize {
-                action = "recreate-maxblock-change";
-                self.receiving.remove(&datagram_num);
-                self.receiving.insert(
-                    datagram_num,
-                    SlicedData::new(datagram_num, hdr.max_block_num),
-                );
+            Entry::Vacant(entry) => {
+                let idx = datagram_num as usize % LAST_RECVD_BUF_SIZE;
+                let completed_at = self.completed.times[idx];
+                if completed_at != NEVER_RECEIVED_MS && self.completed.numbers[idx] == datagram_num
+                    && (self.last_online - completed_at).abs() <= TIME_WHEN_CAN_RECEIVE_RPT
+                {
+                    self.duplicate_blocks = self.duplicate_blocks.saturating_add(1);
+                    if trace {
+                        eprintln!("[slice-rx] t={} d={} b={}/{} len={} action=already-complete-full-ack",
+                            self.last_online, datagram_num, hdr.block_num, hdr.max_block_num, block_data.len());
+                    }
+                    return (None, build_ack_bytes(&[0xFF; 32], datagram_num, ack_session));
+                }
+                action = "new";
+                entry.insert(SlicedData::new(datagram_num, hdr.max_block_num))
             }
-        }
+        };
 
         // Add the piece
-        let sliced = self.receiving.get_mut(&datagram_num).unwrap();
         if sliced.completion_returned {
-            // Delphi BaseNet.OnNewSliced removes the completed datagram from
-            // Receiving immediately after DataReadInt. Because Rust still
-            // removes it from the main-loop side, any later block that arrives
-            // in this short gap must behave like Delphi's post-removal branch:
-            // no state mutation, no second assembled payload, ACK.SetAllFlags.
+            // The runtime removes the entry after synchronous dispatch. Until
+            // then, never assemble its already-transferred payload again.
             self.duplicate_blocks = self.duplicate_blocks.saturating_add(1);
             let full_ack = build_ack_bytes(&[0xFFu8; 32], datagram_num, ack_session);
             if trace {
@@ -478,6 +453,7 @@ impl SlicingReceiver {
         let duplicates_before = sliced.dup_count;
         let complete = sliced.receive_piece(hdr.block_num, block_data);
         if sliced.received_count != received_before {
+            sliced.last_progress_ms = self.last_online;
             self.progress_epoch = self.progress_epoch.wrapping_add(1);
             self.unique_payload_bytes = self
                 .unique_payload_bytes
@@ -516,6 +492,9 @@ impl SlicingReceiver {
                 .map(|(cmd, data)| (datagram_num, cmd, data, dup_count, blocks_count));
             if assembled.is_some() {
                 sliced.completion_returned = true;
+                let idx = datagram_num as usize % LAST_RECVD_BUF_SIZE;
+                self.completed.times[idx] = self.last_online;
+                self.completed.numbers[idx] = datagram_num;
             }
             if trace {
                 match &assembled {
@@ -540,22 +519,12 @@ impl SlicingReceiver {
         }
     }
 
-    /// Clean old incomplete datagrams (called periodically).
-    /// Matches TMoonProtoClient.ClearOldReceiving: for every removed datagram Delphi calls
-    /// `IsNewDatagram`, which also refreshes the timestamp bucket.
+    /// Release assemblies after a minute without a new valid block.
+    /// Expiration never marks an incomplete datagram as delivered.
     pub(crate) fn clear_old(&mut self) {
         let last_online = self.last_online;
-        let last_recvd_ts = &mut self.last_recvd_ts;
-        self.receiving.retain(|&k, _| {
-            let idx = (k as usize) % LAST_RECVD_BUF_SIZE;
-            let is_old = (last_online - last_recvd_ts[idx]).abs() > TIME_WHEN_CAN_RECEIVE_RPT;
-            if is_old {
-                last_recvd_ts[idx] = last_online;
-                false
-            } else {
-                true
-            }
-        });
+        self.receiving.retain(|_, sliced|
+            (last_online - sliced.last_progress_ms).abs() <= SLICED_PROGRESS_TIMEOUT_MS);
     }
 }
 

@@ -88,6 +88,12 @@ Receive regressions also cover retained buffer addresses through transport/AES
 and delivery, reuse of a parsed response across pending/state consumers, malformed
 compressed responses retaining their waiter, grouped reordering/replays/truncated
 tails, and index remapping with old snapshots and newly listed markets.
+Sliced receive tests feed timestamped fragments through the runtime router,
+capture its real UDP ACKs and apply them through the sender's ACK handler.
+They cover ordered/reversed plain and encrypted transfers lasting over two
+minutes, lost final ACKs, completion-ring aliases, idle expiry driven by other
+traffic, invalid/duplicate blocks, session reset and clock rollback. Expiry of
+an incomplete assembly must never produce a full ACK or partial delivery.
 Market-search regressions cover exact/prefix/substring ranking, first-match ties
 across aliases and canonical names, all matching fields, ASCII case handling,
 whitespace, missing inputs and stable-handle identity. Reproducible receive and

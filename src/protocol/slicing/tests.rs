@@ -358,7 +358,7 @@ fn incoming_sliced_datagrams_are_not_capped() {
 
 #[test]
 // parity: MoonBot MoonProtoIntStruct.pas:TMoonProtoClient.ClearOldReceiving
-fn clear_old_refreshes_duplicate_window() {
+fn expired_incomplete_datagram_is_not_acknowledged_as_complete() {
     let mut recv = SlicingReceiver::new();
     recv.set_last_online(10000);
 
@@ -367,7 +367,10 @@ fn clear_old_refreshes_duplicate_window() {
     assert!(assembled.is_none());
     assert_eq!(recv.receiving.len(), 1);
 
-    recv.set_last_online(20000);
+    recv.set_last_online(70000);
+    recv.clear_old();
+    assert_eq!(recv.receiving.len(), 1, "exactly one minute still retains the assembly");
+    recv.set_last_online(70001);
     recv.clear_old();
     assert!(recv.receiving.is_empty());
 
@@ -375,9 +378,11 @@ fn clear_old_refreshes_duplicate_window() {
     let (assembled, ack) = recv.on_new_sliced(&late_block0);
 
     assert!(assembled.is_none());
-    assert!(recv.receiving.is_empty());
-    assert!(ack[..32].iter().all(|byte| *byte == 0xFF));
+    assert_eq!(recv.receiving.len(), 1);
+    assert_eq!(ack[0], 1, "only the late block is now held");
+    assert!(ack[1..32].iter().all(|byte| *byte == 0));
     assert_eq!(&ack[32..34], &42u16.to_le_bytes());
+    assert!(recv.on_new_sliced(&stale_block1).0.is_some(), "both pieces are required again");
 }
 
 #[test]
@@ -400,12 +405,111 @@ fn do_cleanup_runs_on_reader_packet_cadence() {
         "Delphi DoCleanUp is throttled by abs(LastCleanedReceived - LastOnline) > 5000"
     );
 
-    recv.set_last_online(20000);
+    recv.set_last_online(70000);
+    recv.do_cleanup();
+    assert_eq!(recv.receiving.len(), 1);
+    recv.set_last_online(75000);
+    recv.do_cleanup();
+    assert_eq!(recv.receiving.len(), 1, "cleanup cadence remains greater than five seconds");
+    recv.set_last_online(75001);
     recv.do_cleanup();
     assert!(
         recv.receiving.is_empty(),
         "accepted reader packets drive ClearOldReceiving before command-specific handling"
     );
+}
+
+#[test]
+fn completion_window_starts_after_the_last_block_and_duplicates_do_not_refresh_it() {
+    let mut recv = SlicingReceiver::new();
+    recv.set_last_online(0);
+    assert!(recv.on_new_sliced(&[0, 0, 0, 1, 31, 10]).0.is_none());
+    recv.set_last_online(59_000);
+    recv.do_cleanup();
+    assert!(recv.on_new_sliced(&[0, 0, 1, 1, 20]).0.is_some());
+    recv.receiving.remove(&0);
+    recv.set_last_online(68_000);
+    let (complete, ack) = recv.on_new_sliced(&[0, 0, 0, 1, 31, 10]);
+    assert!(complete.is_none());
+    assert_eq!(&ack[..32], &[0xFF; 32]);
+    recv.set_last_online(68_001);
+    let (complete, ack) = recv.on_new_sliced(&[0, 0, 0, 1, 31, 10]);
+    assert!(complete.is_none());
+    assert_eq!(ack[0], 1, "window expires from completion, not the last duplicate");
+    assert_eq!(recv.receiving.len(), 1);
+}
+
+#[test]
+fn completion_at_zero_is_distinct_from_an_empty_slot_and_reset_clears_both_states() {
+    let mut recv = SlicingReceiver::new();
+    let packet = [0, 0, 0, 0, 31, 10];
+    assert!(recv.on_new_sliced(&packet).0.is_some());
+    recv.receiving.remove(&0);
+    let (complete, ack) = recv.on_new_sliced(&packet);
+    assert!(complete.is_none());
+    assert_eq!(&ack[..32], &[0xFF; 32]);
+    recv.on_new_sliced(&[1, 0, 0, 1, 31, 10]);
+    recv.reset_session();
+    assert!(recv.receiving.is_empty());
+    assert!(recv.on_new_sliced(&packet).0.is_some());
+}
+
+#[test]
+fn complete_ring_aliases_do_not_claim_delivery_or_replace_active_assemblies() {
+    let mut recv = SlicingReceiver::new();
+    recv.set_last_online(1000);
+    assert!(recv.on_new_sliced(&[0, 0, 0, 0, 31, 10]).0.is_some());
+    recv.receiving.remove(&0);
+    // 4096 shares slot zero, but is a different full number.
+    let (complete, ack) = recv.on_new_sliced(&[0, 16, 0, 1, 31, 20]);
+    assert!(complete.is_none());
+    assert_eq!(ack[0], 1);
+    assert_eq!(&recv.on_new_sliced(&[0, 0, 0, 0, 31, 10]).1[..32], &[0xFF; 32],
+        "incomplete aliases must not evict completed marks");
+    assert!(recv.on_new_sliced(&[0, 16, 1, 1, 30]).0.is_some());
+    recv.receiving.remove(&4096);
+    assert!(recv.on_new_sliced(&[0, 0, 0, 0, 31, 10]).0.is_some(),
+        "a completed alias evicts the old mark within the existing ring limit");
+    recv.receiving.remove(&0);
+
+    recv.on_new_sliced(&[7, 0, 0, 2, 31, 10]);
+    assert!(recv.on_new_sliced(&[7, 16, 0, 0, 31, 90]).0.is_some());
+    recv.receiving.remove(&4103);
+    recv.on_new_sliced(&[7, 0, 1, 2, 20]);
+    let (_, _, bytes, _, _) = recv.on_new_sliced(&[7, 0, 2, 2, 30]).0.unwrap();
+    assert_eq!(&*bytes, &[10, 20, 30]);
+}
+
+#[test]
+fn only_new_valid_blocks_extend_idle_lifetime_and_rollback_uses_absolute_delta() {
+    let mut recv = SlicingReceiver::new();
+    recv.set_last_online(1000);
+    recv.on_new_sliced(&[1, 0, 0, 1, 31, 10]);
+    recv.set_last_online(60_000);
+    recv.on_new_sliced(&[1, 0, 0, 1, 31, 99]); // duplicate payload cannot replace the first arrival
+    recv.on_new_sliced(&[1, 0, 2, 1, 99]); // invalid block
+    assert_eq!(recv.receiving[&1].last_progress_ms, 1000);
+    recv.set_last_online(61_001);
+    recv.do_cleanup();
+    assert!(recv.receiving.is_empty());
+
+    recv.set_last_online(200_000);
+    recv.on_new_sliced(&[2, 0, 0, 1, 31, 10]);
+    recv.set_last_online(139_999);
+    recv.do_cleanup();
+    assert!(recv.receiving.is_empty());
+}
+
+#[test]
+fn changed_block_count_replaces_only_the_matching_incomplete_assembly() {
+    let mut recv = SlicingReceiver::new();
+    recv.set_last_online(1000);
+    recv.on_new_sliced(&[22, 0, 0, 2, 31, 10]);
+    let (complete, ack) = recv.on_new_sliced(&[22, 0, 1, 1, 20]);
+    assert!(complete.is_none());
+    assert_eq!(ack[0], 2);
+    let (_, _, bytes, _, _) = recv.on_new_sliced(&[22, 0, 0, 1, 31, 30]).0.unwrap();
+    assert_eq!(&*bytes, &[30, 20]);
 }
 
 #[test]

@@ -503,6 +503,98 @@ fn reader_sends_sliced_ack_without_main_loop_tick() {
     );
 }
 
+fn route_progress_slice(client: &mut Client, server: &UdpSocket, mode: &mut RunMode<'_>, packet: &[u8], now: i64) -> Vec<u8> {
+    let mut protocol_wait = Duration::ZERO;
+    assert!(ProtocolCore { client }.route_command(
+        Command::Sliced.to_byte(), packet, packet.len() as u64, 0, now, mode, &mut protocol_wait,
+    ));
+    let mut raw = [0; 2048];
+    let size = server.recv(&mut raw).expect("runtime must send an ACK for each fragment");
+    let (header, ack) = unpack_client_packet(&client.cfg.mac_key, &raw[..size]);
+    assert_eq!(header.cmd, Command::SlicedACK.to_byte());
+    ack
+}
+
+#[test]
+fn runtime_sliced_progress_preserves_slow_messages_until_dispatch() {
+    let _loss = err_emu_test_guard();
+    for encrypted in [false, true] {
+        for (parts, step_ms, reverse) in [(12, 500, false), (12, 1000, false), (24, 4000, true), (256, 500, false)] {
+            let (server, _, mut receiver) = inline_reader_test_client();
+            server.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            receiver.authorized = true;
+            let expected: Vec<u8> = (0..parts).map(|i| i as u8).collect();
+            let message = if encrypted {
+                install_active_session(&mut receiver, 42);
+                let mut message = vec![Command::Crypted.to_byte()];
+                message.extend_from_slice(&encrypted_server_control(&receiver, 1, Command::Data, &expected));
+                message
+            } else {
+                let mut message = vec![Command::Data.to_byte()];
+                message.extend_from_slice(&expected);
+                message
+            };
+            let packets: Vec<_> = (0..parts).map(|i| {
+                let mut packet = vec![42, 0, i as u8, (parts - 1) as u8];
+                packet.extend_from_slice(&message[i * message.len() / parts..(i + 1) * message.len() / parts]);
+                packet
+            }).collect();
+            let mut sender = Client::new(dummy_cfg_for_server(server.local_addr().unwrap()));
+            sender.ack_session32_value = receiver.ack_session32_value;
+            sender.sending.push(SentSliced {
+                datagram_num: 42, slices: packets.clone(), piece_last_checked: vec![0; parts],
+                ack_flags: [0; 32], blocks_count: parts, sent_count: parts, last_checked: 0,
+                retry_count: 0, last_retry_inc: 0, max_retry_count: 6, u_key: UniqueKey::none(),
+            });
+            let mut dispatcher = EventDispatcher::new();
+            let mut mode = RunMode::new(&mut dispatcher);
+            for i in 0..parts {
+                let block = if reverse { parts - i - 1 } else { i };
+                let now = 10_000 + i as i64 * step_ms;
+                let ack = route_progress_slice(&mut receiver, &server, &mut mode, &packets[block], now);
+                sender.on_new_sliced_ack(&ack);
+                let mut writer = ProtocolCore { client: &mut sender };
+                let mut acks = writer.get_copy_acks();
+                writer.apply_copy_acks(&mut acks, now);
+                assert_eq!(sender.sending.is_empty(), i + 1 == parts, "sender completion must match received parts");
+                if i + 1 < parts { assert!(mode.dispatcher.take_queued_events().is_empty()); }
+            }
+            let events = mode.dispatcher.take_queued_events();
+            println!("sliced parts={parts} step_ms={step_ms} encrypted={encrypted} reverse={reverse}: all_acked={} delivered={}",
+                sender.sending.is_empty(), events.len());
+            assert_raw_events(&events, &[(Command::Data, &expected)]);
+            assert!(receiver.transport.recv_slicer.receiving.is_empty());
+            let ack = route_progress_slice(&mut receiver, &server, &mut mode, &packets[0], 10_000 + parts as i64 * step_ms);
+            assert!(ack[..32].iter().all(|byte| *byte == 0xFF));
+            assert!(mode.dispatcher.take_queued_events().is_empty(), "lost final ACK must not repeat dispatch");
+        }
+    }
+}
+
+#[test]
+fn runtime_unrelated_traffic_expires_idle_assembly_without_false_full_ack() {
+    let _loss = err_emu_test_guard();
+    let (server, _, mut client) = inline_reader_test_client();
+    server.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    client.authorized = true;
+    let mut dispatcher = EventDispatcher::new();
+    let mut mode = RunMode::new(&mut dispatcher);
+    let first = [42, 0, 0, 1, Command::Data.to_byte(), 0xAA];
+    route_progress_slice(&mut client, &server, &mut mode, &first, 1000);
+    let mut protocol_wait = Duration::ZERO;
+    ProtocolCore { client: &mut client }.route_command(
+        Command::Data.to_byte(), vec![0xCC], 1, 0, 61_001, &mut mode, &mut protocol_wait,
+    );
+    assert!(client.transport.recv_slicer.receiving.is_empty());
+    assert_raw_events(&mode.dispatcher.take_queued_events(), &[(Command::Data, &[0xCC])]);
+    let ack = route_progress_slice(&mut client, &server, &mut mode, &[42, 0, 1, 1, 0xBB], 61_002);
+    assert_eq!(ack[0], 2);
+    assert!(ack[1..32].iter().all(|byte| *byte == 0));
+    assert!(mode.dispatcher.take_queued_events().is_empty());
+    route_progress_slice(&mut client, &server, &mut mode, &first, 61_003);
+    assert_raw_events(&mode.dispatcher.take_queued_events(), &[(Command::Data, &[0xAA, 0xBB])]);
+}
+
 #[test]
 fn reader_handles_sliced_ack_without_recv_event_backlog() {
     let _err_emu_guard = err_emu_test_guard();

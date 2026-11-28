@@ -355,6 +355,19 @@ the last known metadata remains available. Read a fresh snapshot when updating
 the UI; the pre-restart snapshot does not change. A reconnect to the same core
 process does not trigger another metadata request.
 
+### Fragmented Response Recovery
+
+The receiver keeps accepted fragments while new unique parts arrive. An
+incomplete message expires after a minute without a new valid part; repeated
+parts do not extend that time. Expiration never acknowledges the message as
+complete. A completed message is acknowledged again without another delivery
+within the existing nine-second duplicate window, while its mark remains in
+the bounded completion cache.
+
+Transport acknowledgement confirms fragment receipt, not application-level
+success. Request deadlines, parsing and encrypted-message replay checks remain
+independent; a long transfer can still outlive an application's request.
+
 ### Init Details
 
 Cold init does not send a separate `GetMarketsIndexes`: `GetMarketsList` builds
