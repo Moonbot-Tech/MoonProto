@@ -193,6 +193,15 @@ formats, temporary points, empty results and imported figures sharing an ID.
 status on two fresh Linux connections, including a request queued before Ready.
 It only sends GetState; it does not start or cancel Ubuntu maintenance.
 
+On 2026-11-29, the full emulator profile passed against an updated Linux MoonBot
+7.73 N4 core in 246.04 seconds. It covered candles under 10% packet loss,
+50% loss/reconnect recovery, market archives, report replication, order fills
+and cancellations, both late-client order-line scenarios, strategy/folder
+synchronization, settings and Moon Streamer restoration. The original emulator
+mode was restored, and the core remained running with the same process ID and
+no service restarts. The separate saved Linux status check passed on both fresh
+connections in 1.88 seconds.
+
 Focused strategy checks on an updated test core (`allow_mutation = true`):
 
 ```powershell
