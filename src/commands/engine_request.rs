@@ -380,9 +380,9 @@ pub(crate) fn request_candles_data() -> Vec<u8> {
     request
 }
 
-/// `emk_RequestMarketHistory`: request the chart archive for one market.
-pub(crate) fn request_market_history(market_name: &str) -> Vec<u8> {
-    let mut request = build_engine_request(EngineMethod::RequestMarketHistory, market_name, &[]);
+/// Request one market's chart archive from the core or ChartServer.
+pub(crate) fn request_market_history(market_name: &str, method: EngineMethod) -> Vec<u8> {
+    let mut request = build_engine_request(method, market_name, &[]);
     request[0] = 6;
     request
 }

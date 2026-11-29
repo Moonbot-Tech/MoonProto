@@ -168,6 +168,38 @@ trades subscription before its chart request; waiting for published readers is
 not necessary. Outside the selected scope, the request fails through
 `MarketHistoryEvent::Failed`. Forgetting a pair cancels its pending request.
 
+## Manually Download From ChartServer
+
+For an explicit **Download history** action, use MoonBot 7.73 N6 or later:
+
+```rust
+let ticket = client.history().request_server_chart_for(&market)?;
+// Scripts can use request_server_chart("BTCUSDT") with the exact exchange pair name.
+```
+
+The core downloads the archive from ChartServer and returns it without adding
+it to the core's local chart. The SDK merges it into the selected market's
+retained history using the same rules and `MarketHistoryEvent` as `request_chart`.
+Keep `request_chart` for normal chart opening and station capture: it reads the
+core's existing archive. Subscribe the market before either request.
+
+Match completion by `ticket.id()`. On `Ready`, `summary.received.futures_trades`
+is the number of trades in the received archive; `summary.received_trade_range`
+contains its first and last UTC timestamps before merging or capacity trimming.
+An empty tape reports zero and `None`. `summary.retained` describes the resulting
+local buffers, which can include live trades or contain fewer rows.
+
+The SDK logs the exchange, pair, received count and UTC Unix-millisecond range
+under `moonproto::market_history`. Install a `log` logger to collect
+these messages. Applications can format the summary timestamps for their UI.
+
+`Failed.error` preserves the core's error code and message, including access
+denial (403), a missing pair on the core or ChartServer (404), four active
+downloads (503), and a ChartServer timeout with its stage and received byte
+count (504). Display that message and keep the current chart. A negative reply
+ends the request. A transport-idle retry continues to request ChartServer;
+it does not switch to the core's local archive.
+
 ## Retained Readers
 
 Read retained history from the latest snapshot:

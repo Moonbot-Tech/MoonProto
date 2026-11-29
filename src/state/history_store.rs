@@ -417,6 +417,8 @@ impl MarketHistoryStore {
         self.refresh_derived_analytics(now_time);
 
         crate::state::MarketHistoryApplySummary {
+            received_trade_range: archive.futures_trades.first().zip(archive.futures_trades.last())
+                .map(|(first, last)| (first.time, last.time)),
             received: crate::state::MarketHistoryCounts {
                 futures_trades: archive.futures_trades.len(),
                 mini_candles: archive.mini_candles.len(),

@@ -1051,9 +1051,9 @@ fn data_read_candles_chunks_complete_receiver_from_background_parse_worker() {
 fn market_history_chunks_keep_parallel_requests_separate() {
     let mut client = Client::new(dummy_cfg());
     let (btc_uid, btc_rx, btc_progress) =
-        client.api_request_market_history_async_registered("BTCUSDT");
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
     let (eth_uid, eth_rx, eth_progress) =
-        client.api_request_market_history_async_registered("ETHUSDT");
+        client.api_request_market_history_async_registered("ETHUSDT", EngineMethod::RequestMarketHistory);
     assert_ne!(btc_uid, eth_uid);
 
     let raw = [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1110,6 +1110,59 @@ fn market_history_chunks_keep_parallel_requests_separate() {
     assert_eq!(btc.uid, btc_uid);
     assert_eq!(eth.uid, eth_uid);
     assert_eq!(btc.archive, eth.archive);
+}
+
+#[test]
+fn server_chart_and_core_archive_route_by_uid_and_method_with_reordered_duplicate_chunks() {
+    let mut client = Client::new(dummy_cfg());
+    let (core_uid, core_rx, core_progress) =
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
+    let (server_uid, server_rx, server_progress) =
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestServerChart);
+    let mut raw = vec![1];
+    raw.extend_from_slice(&2i32.to_le_bytes());
+    for (days, price, qty) in [(46_000.0f64, 100.0f32, 1.0f32), (46_000.25, 101.0, -2.0)] {
+        raw.extend_from_slice(&days.to_le_bytes());
+        raw.extend_from_slice(&price.to_le_bytes());
+        raw.extend_from_slice(&qty.to_le_bytes());
+    }
+    raw.extend_from_slice(&[0; 12]); // Three other sections are empty.
+    let compressed = deflate_raw(&raw);
+    let chunks: Vec<_> = compressed.chunks(compressed.len().div_ceil(2)).collect();
+    let response = |uid, method, index: usize| {
+        let mut part = (index as u16).to_le_bytes().to_vec();
+        part.extend_from_slice(&2u16.to_le_bytes());
+        part.extend_from_slice(chunks[index]);
+        build_engine_response_payload(uid, method, &part)
+    };
+    let wrong = response(server_uid, EngineMethod::RequestMarketHistory, 0);
+    assert!(!Client::dispatch_chunked_api_response(
+        &mut client.pending_api, Command::API.to_byte(), &mut wrong.into()));
+    assert_eq!(server_progress.generation(), 0);
+    for (uid, method, index) in [
+        (server_uid, EngineMethod::RequestServerChart, 1),
+        (core_uid, EngineMethod::RequestMarketHistory, 0),
+        (server_uid, EngineMethod::RequestServerChart, 1),
+        (core_uid, EngineMethod::RequestMarketHistory, 1),
+        (server_uid, EngineMethod::RequestServerChart, 0),
+    ] {
+        assert!(Client::dispatch_chunked_api_response(
+            &mut client.pending_api, Command::API.to_byte(), &mut response(uid, method, index).into()));
+    }
+    assert_eq!(core_progress.generation(), 2);
+    assert_eq!(server_progress.generation(), 2);
+    assert!(client.pending_api.pending_market_history.is_empty());
+    let core = core_rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
+    let server = server_rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
+    assert_eq!(core.uid, core_uid);
+    assert_eq!(server.uid, server_uid);
+    assert_eq!(server.archive, core.archive);
+    assert_eq!(server.archive.futures_trades.len(), 2);
+    assert_eq!(server.archive.futures_trades[0].time, crate::MoonTime::from_delphi_days(46_000.0).unwrap());
+    assert_eq!(server.archive.futures_trades[1].time, crate::MoonTime::from_delphi_days(46_000.25).unwrap());
+    assert!(!Client::dispatch_chunked_api_response(
+        &mut client.pending_api, Command::API.to_byte(),
+        &mut response(server_uid, EngineMethod::RequestServerChart, 0).into()));
 }
 
 #[test]

@@ -1578,7 +1578,7 @@ mod tests {
         for (market, id) in [("BTCUSDT", 1), ("ETHUSDT", 2)] {
             handle_command(
                 &mut client, &mut dispatcher,
-                RuntimeCommand::MarketHistory(MarketHistoryTicket::new(market.into(), id)),
+                RuntimeCommand::MarketHistory(MarketHistoryTicket::new(market.into(), id), EngineMethod::RequestMarketHistory),
                 &mut pending,
             );
         }
@@ -1614,7 +1614,7 @@ mod tests {
         assert_eq!(dispatcher.take_queued_events().len(), 2);
         handle_command(
             &mut client, &mut dispatcher,
-            RuntimeCommand::MarketHistory(MarketHistoryTicket::new("ETHUSDT".into(), 4)),
+            RuntimeCommand::MarketHistory(MarketHistoryTicket::new("ETHUSDT".into(), 4), EngineMethod::RequestMarketHistory),
             &mut pending,
         );
         assert!(pending.market_history.is_empty());
@@ -1648,6 +1648,104 @@ mod tests {
     }
 
     #[test]
+    fn chart_retry_preserves_source_ticket_and_exact_market_name() {
+        use crate::state::MarketHistoryTicket;
+        for method in [EngineMethod::RequestMarketHistory, EngineMethod::RequestServerChart] {
+            let mut client = ready_client();
+            let mut dispatcher = crate::events::EventDispatcher::new();
+            let mut pending = RuntimePending::default();
+            let name = "BTC_USDT";
+            handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeTradesFor {
+                want_mm: false, markets: vec![name.into()],
+            }, &mut pending);
+            client.take_send_queues_for_test();
+            let ticket = MarketHistoryTicket::new(name.into(), 42);
+            handle_command(&mut client, &mut dispatcher,
+                RuntimeCommand::MarketHistory(ticket.clone(), method), &mut pending);
+            let old_uid = pending.market_history[0].uid;
+            let (initial, _, _) = client.take_send_queues_for_test();
+            // Progress of this download extends the wait before any complete chunk exists.
+            client._start = Instant::now() - Duration::from_secs(30);
+            pending.market_history[0].deadline = Instant::now() - Duration::from_secs(1);
+            pending.market_history[0].progress.mark_fragment(29_000);
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            assert_eq!(pending.market_history[0].uid, old_uid);
+            // Once genuinely idle, retry the same source under a new wire UID.
+            client._start -= Duration::from_secs(30);
+            pending.market_history[0].deadline = Instant::now() - Duration::from_secs(1);
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            let current = &pending.market_history[0];
+            assert_ne!(current.uid, old_uid);
+            assert_eq!(current.ticket, ticket);
+            assert_eq!(current.method, method);
+            assert!(!client.pending_api.pending_market_history.contains_key(&old_uid));
+            let (retry, high, low) = client.take_send_queues_for_test();
+            assert!(high.is_empty() && low.is_empty());
+            assert_eq!(initial.len(), 1);
+            assert_eq!(retry.len(), 1);
+            for request in initial.iter().chain(&retry) {
+                assert_eq!(request.data[0], 6);
+                assert_eq!(engine_request_method(&request.data), Some(method));
+                let mut expected = Vec::new();
+                crate::commands::registry::write_string(&mut expected, name);
+                expected.extend_from_slice(&[0; 8]); // Empty MarketNames and Params.
+                assert_eq!(&request.data[12..], &expected);
+            }
+            let downloaded_uid = pending.market_history[0].uid;
+            pending.market_history[0].progress.mark_downloaded();
+            pending.market_history[0].deadline = Instant::now() - Duration::from_secs(600);
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            assert_eq!(pending.market_history[0].uid, downloaded_uid);
+            let (sliced, high, low) = client.take_send_queues_for_test();
+            assert!(sliced.is_empty() && high.is_empty() && low.is_empty());
+            assert!(dispatcher.take_queued_events().is_empty());
+        }
+    }
+
+    #[test]
+    fn server_chart_refusal_finishes_request_without_applying_or_retrying() {
+        use crate::commands::engine_api::EngineResponse;
+        use crate::state::{MarketHistoryEvent, MarketHistoryTicket};
+        for (code, message) in [
+            (403, "ChartServer access denied"),
+            (404, "Market not found on core"),
+            (404, "Market not found on ChartServer"),
+            (503, "Four chart downloads are already active"),
+            (504, "ChartServer timeout: body, received 12345 bytes"),
+        ] {
+            let mut client = ready_client();
+            let mut dispatcher = crate::events::EventDispatcher::new();
+            let mut pending = RuntimePending::default();
+            handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeTradesFor {
+                want_mm: false, markets: vec!["BTCUSDT".into()],
+            }, &mut pending);
+            let ticket = MarketHistoryTicket::new("BTCUSDT".into(), 42);
+            handle_command(&mut client, &mut dispatcher,
+                RuntimeCommand::MarketHistory(ticket.clone(), EngineMethod::RequestServerChart), &mut pending);
+            let uid = pending.market_history[0].uid;
+            pending.market_history[0].deadline = Instant::now() - Duration::from_secs(1);
+            client.take_send_queues_for_test();
+            let response = EngineResponse {
+                ver: 3, request_uid: uid, method: EngineMethod::RequestServerChart,
+                success: false, error_code: code, error_msg: message.into(), data: Vec::new(),
+            };
+            assert!(Client::handle_market_history_chunk_in_pending(
+                &mut client.pending_api, &response, Vec::new().into()));
+            assert!(poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            assert!(matches!(dispatcher.take_queued_events().as_slice(),
+                [crate::Event::MarketHistory(MarketHistoryEvent::Failed { ticket: actual, error })]
+                if actual == &ticket && error == &format!("RequestServerChart failed with code {code}: {message}")));
+            assert!(client.pending_api.pending_market_history.is_empty());
+            assert!(pending.market_history.is_empty() && pending.market_history_apply.is_empty());
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            let (sliced, high, low) = client.take_send_queues_for_test();
+            assert!(sliced.is_empty() && high.is_empty() && low.is_empty());
+            assert!(client.subscriptions.subscription_registry.lock().active_subscriptions()
+                .all_trades.is_some(), "a refused download must not cancel the live chart subscription");
+        }
+    }
+
+    #[test]
     fn compact_reselection_ignores_previous_chart_chunks() {
         use crate::commands::engine_api::{EngineMethod, EngineResponse};
         use crate::state::{MarketHistorySizing, MarketHistoryTicket};
@@ -1660,7 +1758,7 @@ mod tests {
             want_mm: false,
             markets: vec!["BTCUSDT".into()],
         };
-        let chart = |id| RuntimeCommand::MarketHistory(MarketHistoryTicket::new("BTCUSDT".into(), id));
+        let chart = |id| RuntimeCommand::MarketHistory(MarketHistoryTicket::new("BTCUSDT".into(), id), EngineMethod::RequestMarketHistory);
         handle_command(&mut client, &mut dispatcher, subscribe(), &mut pending);
         handle_command(&mut client, &mut dispatcher, chart(1), &mut pending);
         let old_uid = pending.market_history[0].uid;
@@ -1781,7 +1879,7 @@ mod tests {
         let mut pending = RuntimePending::default();
         handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeAllTrades(false), &mut pending);
         handle_command(&mut client, &mut dispatcher,
-            RuntimeCommand::MarketHistory(MarketHistoryTicket::new("BTCUSDT".into(), 1)), &mut pending);
+            RuntimeCommand::MarketHistory(MarketHistoryTicket::new("BTCUSDT".into(), 1), EngineMethod::RequestMarketHistory), &mut pending);
         let candle_uid = pending.auto_candles[0].uid;
         let history_uid = pending.market_history[0].uid;
         pending.auto_candles[0].deadline = Instant::now() - Duration::from_secs(600);

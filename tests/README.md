@@ -67,6 +67,15 @@ application examples: some are intentionally low-level protocol guards.
 
 ## Runtime / Protocol Unit Tests
 
+`fire_test_server_chart` is a separate read-only gate for MoonBot 7.73 N6 with
+ChartServer access. It requests history through the public API, checks the raw
+received count and UTC range against the applied summary, verifies Wide traffic,
+then checks a missing-pair error while keeping the working chart populated.
+Run it with `cargo test --features diagnostics --test fire_test fire_test_server_chart -- --ignored --nocapture`.
+Local regressions cover ordinary/manual request separation, exact pair names,
+retry source and stable tickets, reordered/duplicate chunks, wrong-method replies,
+403/404/503/504 propagation, no retry after refusal, and pre-merge statistics.
+
 Tests under `src/client/tests/` protect protocol mechanics: handshake,
 reconnect, PMTU, send queues, pending Engine API routing, subscriptions, and
 wire-compatible timing/retry semantics. They may instantiate internal `Client` or

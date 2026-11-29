@@ -257,7 +257,7 @@ fn owned_decode_preserves_outer_compression_and_inner_response_compression() {
 fn failed_chunked_responses_release_pending_requests() {
     let mut client = Client::new(dummy_cfg());
     let (candles_uid, candles_rx, candles_progress) = client.api_request_candles_data_async_registered();
-    let (history_uid, history_rx, history_progress) = client.api_request_market_history_async_registered("BTCUSDT");
+    let (history_uid, history_rx, history_progress) = client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
     for (uid, method) in [
         (candles_uid, EngineMethod::RequestCandlesData),
         (history_uid, EngineMethod::RequestMarketHistory),

@@ -1,4 +1,4 @@
-//! `RequestMarketHistory` archive parser.
+//! Shared chart archive parser for core and ChartServer history.
 
 use flate2::bufread::DeflateDecoder;
 use std::io::BufRead;

@@ -150,8 +150,8 @@ impl Client {
         };
         let registered = match method {
             EngineMethod::RequestCandlesData => pending_api.pending_candles.contains_key(&uid),
-            EngineMethod::RequestMarketHistory => {
-                pending_api.pending_market_history.contains_key(&uid)
+            EngineMethod::RequestMarketHistory | EngineMethod::RequestServerChart => {
+                pending_api.pending_market_history.get(&uid).is_some_and(|pending| pending.method == method)
             }
             _ => false,
         };
@@ -163,7 +163,7 @@ impl Client {
         };
         match method {
             EngineMethod::RequestCandlesData => Self::handle_candles_chunk_in_pending(pending_api, &resp, body),
-            EngineMethod::RequestMarketHistory => {
+            EngineMethod::RequestMarketHistory | EngineMethod::RequestServerChart => {
                 Self::handle_market_history_chunk_in_pending(pending_api, &resp, body)
             }
             _ => false,
@@ -309,8 +309,8 @@ impl Client {
         if !resp.success {
             if let Some(partial) = pending_api.pending_market_history.remove(&uid) {
                 let _ = partial.sender.send(Err(format!(
-                    "RequestMarketHistory failed with code {}: {}",
-                    resp.error_code, resp.error_msg
+                    "{} failed with code {}: {}",
+                    resp.method.name(), resp.error_code, resp.error_msg
                 )));
                 return true;
             }

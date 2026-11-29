@@ -109,6 +109,14 @@ fn market_history_backfill_splices_live_tail_and_clips() {
     assert_eq!(rows[2].price, 104.0);
     assert_eq!(summary.received.futures_trades, 3);
     assert_eq!(summary.retained.futures_trades, 3);
+    assert_eq!(summary.received_trade_range, Some((mt(45_000.01), mt(45_000.03))));
+    // The received range includes the clipped row and excludes the newer live tail.
+    let empty = store.merge_market_history_archive(&Default::default(), mt(45_000.04));
+    assert_eq!(empty.received.futures_trades, 0);
+    assert_eq!(empty.received_trade_range, None);
+    let mut after = Vec::new();
+    reader.copy_last(reader.capacity(), &mut after);
+    assert_eq!(after, rows);
 }
 
 fn archive_trade(ms: i64, qty: f32) -> TradeHistoryRow {

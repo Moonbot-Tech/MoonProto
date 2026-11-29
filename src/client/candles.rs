@@ -34,15 +34,17 @@ pub(crate) struct PartialCandles {
 }
 
 pub(crate) struct PartialMarketHistory {
+    pub(crate) method: EngineMethod,
     pub(crate) aggregator: ChunkedResponseAggregator,
     pub(crate) progress: ChunkProgress,
     pub(crate) sender: mpsc::Sender<Result<MergedMarketHistory, String>>,
 }
 
 impl PartialMarketHistory {
-    pub(crate) fn new(sender: mpsc::Sender<Result<MergedMarketHistory, String>>) -> Self {
+    pub(crate) fn new(method: EngineMethod, sender: mpsc::Sender<Result<MergedMarketHistory, String>>) -> Self {
         Self {
-            aggregator: ChunkedResponseAggregator::new("RequestMarketHistory"),
+            method,
+            aggregator: ChunkedResponseAggregator::new(method.name()),
             progress: ChunkProgress::new(),
             sender,
         }

@@ -7,6 +7,7 @@ use super::{
     TradesStreamMode, VStopParams,
 };
 use std::sync::mpsc;
+use crate::commands::engine_api::EngineMethod;
 
 /// Order intent handle.
 ///
@@ -1671,7 +1672,28 @@ impl MoonHistory<'_> {
         &self,
         market: impl Into<String>,
     ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
-        self.client.request_market_history(market.into())
+        self.client.request_market_history(market.into(), EngineMethod::RequestMarketHistory)
+    }
+
+    /// Manually fetch ChartServer history through the core for a retained market.
+    /// Requires MoonBot 7.73 N6. This is separate from the automatic core-history path.
+    pub fn request_server_chart_for(
+        &self,
+        market: &crate::state::MarketHandle,
+    ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
+        self.request_server_chart(market.name())
+    }
+
+    /// Manually fetch ChartServer history using the exact exchange market name.
+    ///
+    /// Requires MoonBot 7.73 N6. Subscribe the market to retained trades first. Completion uses
+    /// [`crate::Event::MarketHistory`]; core error codes and messages are preserved
+    /// in `Failed.error`. Failure leaves existing history intact.
+    pub fn request_server_chart(
+        &self,
+        market: impl Into<String>,
+    ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
+        self.client.request_market_history(market.into(), EngineMethod::RequestServerChart)
     }
 }
 

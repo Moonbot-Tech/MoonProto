@@ -215,8 +215,8 @@ pub(super) fn handle_command(
             schedule_coin_card_candles(client, &mut pending.coin_card_candles, ticket, payload);
             false
         }
-        RuntimeCommand::MarketHistory(ticket) => {
-            schedule_market_history(client, dispatcher, &mut pending.market_history, ticket);
+        RuntimeCommand::MarketHistory(ticket, method) => {
+            schedule_market_history(client, dispatcher, &mut pending.market_history, ticket, method);
             false
         }
         RuntimeCommand::Ui(cmd) => handle_ui_command(client, dispatcher, cmd),
@@ -454,6 +454,7 @@ fn schedule_market_history(
     dispatcher: &mut crate::events::EventDispatcher,
     pending: &mut Vec<PendingMarketHistory>,
     ticket: crate::state::MarketHistoryTicket,
+    method: EngineMethod,
 ) {
     // Validate owned state, not an asynchronously published reader snapshot.
     if !client.trade_storage_intent().is_some_and(|intent| intent.scope.contains(&ticket.market)) {
@@ -463,9 +464,10 @@ fn schedule_market_history(
         });
         return;
     }
-    let (uid, rx, progress) = client.api_request_market_history_async_registered(&ticket.market);
+    let (uid, rx, progress) = client.api_request_market_history_async_registered(&ticket.market, method);
     pending.push(PendingMarketHistory {
         ticket,
+        method,
         uid,
         deadline: chunk_idle_deadline(),
         seen_progress: progress.generation(),

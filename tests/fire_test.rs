@@ -10440,6 +10440,61 @@ fn fire_test_moon_streamer_controls() {
 }
 
 #[test]
+#[ignore = "live MoonBot 7.73 N6 with ChartServer access required; read-only chart downloads"]
+fn fire_test_server_chart() {
+    let _live_test_lock = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _err_emu = ErrEmuGuard::set(0);
+    let mut session = Session::connect("ChartServer", &cfg, keys, None);
+    let snapshot = session.state_snapshot();
+    let market = snapshot.markets().get(&cfg.market).expect("configured chart market must exist");
+    let wide_before = session.client.err_emu_diagnostics_snapshot();
+    let ticket = session.client.history().request_server_chart_for(&market).unwrap();
+    assert!(pump_session_until(&mut session, cfg.candles_timeout, "manual ChartServer archive", |s|
+        s.market_history_events.iter().any(|event| market_history_event_id(event) == ticket.id())));
+    let events = session.take_market_history_events();
+    let event = events.iter().find(|event| market_history_event_id(event) == ticket.id()).unwrap();
+    let MarketHistoryEvent::Ready { summary, .. } = event else {
+        panic!("manual ChartServer request failed: {event:?}");
+    };
+    let (_, received) = session.market_history_archives.iter()
+        .find(|(received_ticket, _)| received_ticket == &ticket).expect("raw received archive diagnostics");
+    assert_eq!(summary.received.futures_trades, received.len());
+    assert_eq!(summary.received_trade_range, received.first().zip(received.last()).map(|(a, b)| (a.time, b.time)));
+    let readers = session.state_snapshot().market_history_readers_for(&market).expect("retained chart readers");
+    let trades = readers.futures_trades.expect("futures trades reader");
+    if !received.is_empty() {
+        assert!(trades.bounds().len > 0, "Ready must follow archive application");
+    }
+    println!("OK: ChartServer exchange={:?} market={} received={} UTC={:?} retained={}",
+        snapshot.server_info().exchange_name, cfg.market, received.len(), summary.received_trade_range,
+        trades.bounds().len);
+    assert_wide_transfer("manual ChartServer archive", &session.client, &wide_before);
+
+    // Keep the working chart subscribed while asking the core for a nonexistent pair.
+    let missing = "__FIRETEST_MISSING_CHART_PAIR__";
+    assert!(snapshot.markets().get(missing).is_none());
+    let mut selected = firetest_retained_markets(&cfg);
+    selected.push(missing.into());
+    session.client.streams().subscribe_trades_for(TradesStreamMode::TradesOnly, selected.iter()).unwrap();
+    let had_trades = trades.bounds().len > 0;
+    let ticket = session.client.history().request_server_chart(missing).unwrap();
+    assert!(pump_session_until(&mut session, cfg.candles_timeout, "ChartServer missing-pair error", |s|
+        s.market_history_events.iter().any(|event| market_history_event_id(event) == ticket.id())));
+    let events = session.take_market_history_events();
+    let event = events.iter().find(|event| market_history_event_id(event) == ticket.id()).unwrap();
+    assert!(matches!(event, MarketHistoryEvent::Failed { error, .. }
+        if error == "RequestServerChart failed with code 404: Market not found on core"),
+        "core error must reach the caller unchanged: {event:?}");
+    if had_trades {
+        assert!(trades.bounds().len > 0, "failed download must preserve the open chart");
+    }
+    println!("OK: ChartServer error={event:?}; working chart preserved");
+    assert_eq!(session.snapshot().parse_failed, 0);
+}
+
+#[test]
 #[ignore = "live MoonBot required; read-only settings and per-client chart-text subscription"]
 fn fire_test_n2_read_only() {
     let _live_test_lock = firetest_live_test_lock();

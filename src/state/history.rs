@@ -82,6 +82,9 @@ pub struct MarketHistoryCounts {
 pub struct MarketHistoryApplySummary {
     /// Rows decoded from the core archive.
     pub received: MarketHistoryCounts,
+    /// First and last trade timestamps in the received archive, before merging or trimming.
+    /// UTC Unix milliseconds; `None` means the received trade tape was empty.
+    pub received_trade_range: Option<(MoonTime, MoonTime)>,
     /// Rows retained after merging the archive with live rows and applying the
     /// configured ring capacities.
     pub retained: MarketHistoryCounts,

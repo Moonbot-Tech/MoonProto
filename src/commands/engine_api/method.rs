@@ -122,6 +122,8 @@ impl EngineMethod {
     pub const GetStrategiesSnapshot: Self = Self(37);
     /// Configure Moon Streamer or request its current diagnostics.
     pub const MoonStreamSettings: Self = Self(38);
+    /// Manually fetch a chart archive from ChartServer through the core.
+    pub const RequestServerChart: Self = Self(39);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -135,7 +137,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::MoonStreamSettings.0
+        self.0 <= Self::RequestServerChart.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -179,6 +181,7 @@ impl EngineMethod {
             Self::GetStartupState => "GetStartupState",
             Self::GetStrategiesSnapshot => "GetStrategiesSnapshot",
             Self::MoonStreamSettings => "MoonStreamSettings",
+            Self::RequestServerChart => "RequestServerChart",
             _ => "Unknown",
         }
     }
@@ -218,6 +221,9 @@ mod tests {
         assert_eq!(EngineMethod::from_byte(36), EngineMethod::GetStartupState);
         assert_eq!(EngineMethod::from_byte(37), EngineMethod::GetStrategiesSnapshot);
         assert_eq!(EngineMethod::from_byte(38), EngineMethod::MoonStreamSettings);
+        assert_eq!(EngineMethod::from_byte(39), EngineMethod::RequestServerChart);
+        assert_eq!(EngineMethod::RequestServerChart.name(), "RequestServerChart");
+        assert!(EngineMethod::RequestServerChart.is_known());
         assert_eq!(EngineMethod::from_byte(0), EngineMethod::None);
     }
 

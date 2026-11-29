@@ -84,6 +84,7 @@ pub(super) struct PendingAutoCandles {
 
 pub(super) struct PendingMarketHistory {
     pub(super) ticket: crate::state::MarketHistoryTicket,
+    pub(super) method: EngineMethod,
     pub(super) uid: u64,
     pub(super) deadline: Instant,
     pub(super) progress: crate::client::ChunkProgress,
@@ -341,6 +342,17 @@ pub(super) fn poll_market_history(
                     changed = true;
                     continue;
                 }
+                if item.method == EngineMethod::RequestServerChart {
+                    let exchange = client.server_info().exchange_name.as_deref().unwrap_or("unknown exchange");
+                    let rows = &merged.archive.futures_trades;
+                    if let Some((first, last)) = rows.first().zip(rows.last()) {
+                        log::info!(target: "moonproto::market_history",
+                            "ChartServer {exchange} {}: received {} trades, UTC unix_ms {}..{}",
+                            item.ticket.market, rows.len(), first.time.unix_millis(), last.time.unix_millis());
+                    } else {
+                        log::info!(target: "moonproto::market_history", "ChartServer {exchange} {}: received 0 trades", item.ticket.market);
+                    }
+                }
                 #[cfg(any(test, feature = "diagnostics"))]
                 dispatcher.queue_market_history_archive(item.ticket.clone(), merged.archive.futures_trades.clone());
                 if let Some(rx) = dispatcher
@@ -364,6 +376,9 @@ pub(super) fn poll_market_history(
             }
             Ok(Err(error)) => {
                 let item = pending.market_history.swap_remove(i);
+                if item.method == EngineMethod::RequestServerChart {
+                    log::warn!(target: "moonproto::market_history", "ChartServer {}: {error}", item.ticket.market);
+                }
                 dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Failed {
                     ticket: item.ticket,
                     error,
@@ -383,9 +398,10 @@ pub(super) fn poll_market_history(
                 if !pending.market_history[i].progress.downloaded() && pending.market_history[i].deadline <= now => {
                 let market = pending.market_history[i].ticket.market.clone();
                 let old_uid = pending.market_history[i].uid;
+                let method = pending.market_history[i].method;
                 client.pending_api.pending_market_history.remove(&old_uid);
                 let (uid, rx, progress) =
-                    client.api_request_market_history_async_registered(&market);
+                    client.api_request_market_history_async_registered(&market, method);
                 let item = &mut pending.market_history[i];
                 item.uid = uid;
                 item.rx = rx;
