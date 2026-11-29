@@ -459,6 +459,7 @@ fn strategy_start_stop_slices_checked_delta_within_pmtu() {
                         &mut client.transport.send_buf, &client.transport.mac_ctx,
                         Command::Sliced.to_byte(), client.cfg.client_id, slice,
                         client.cfg.transport_mode.to_byte(), &mut client.transport.transport_mode_state,
+                        client.ack_session32_value,
                     );
                     assert!(client.transport.send_buf.len() <= usize::from(pmtu));
                     let (cmd, payload) = unpack_client_packet(&client.cfg.mac_key, &client.transport.send_buf);
@@ -944,7 +945,7 @@ fn sliced_retry_client_limit_is_rounded() {
     client.trip_delay_k = 1.1;
     client.actual_sleep_time = 5.0;
     client.can_send_rate = 262_120; // 262120 * 5ms / 1000 = 1310.6 -> 1311
-    client.sending.push(sent_sliced_with_lengths(&[1310, 1], 0));
+    client.sending.push(sent_sliced_with_lengths(&[1295, 1], 0)); // 1310 bytes including the outer header
 
     writer(&mut client).retry_sliced(1000);
 
@@ -989,7 +990,7 @@ fn sliced_retry_used_limit_threshold_is_rounded() {
     client.trip_delay_k = 1.1;
     client.actual_sleep_time = 5.0;
     client.can_send_rate = 262_120; // ClientLimit = 1311, 80% threshold = round(1048.8) = 1049
-    client.sending.push(sent_sliced_with_lengths(&[1048], 0));
+    client.sending.push(sent_sliced_with_lengths(&[1033], 0)); // 1048 bytes including the outer header
 
     writer(&mut client).retry_sliced(1000);
 

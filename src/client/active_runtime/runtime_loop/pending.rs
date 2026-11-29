@@ -93,7 +93,6 @@ pub(super) struct PendingMarketHistory {
 
 pub(super) struct PendingMarketHistoryApply {
     pub(super) ticket: crate::state::MarketHistoryTicket,
-    pub(super) deadline: Instant,
     pub(super) rx: mpsc::Receiver<Result<crate::state::MarketHistoryApplySummary, String>>,
 }
 
@@ -101,7 +100,6 @@ pub(super) struct PendingAutoCandlesApply {
     #[cfg(any(test, feature = "diagnostics"))]
     pub(super) uid: u64,
     pub(super) summary: crate::state::CandlesSnapshotApplySummary,
-    pub(super) deadline: Instant,
     pub(super) rx: mpsc::Receiver<()>,
 }
 
@@ -158,11 +156,15 @@ fn extend_chunk_deadline(
     seen_progress: &mut u64,
     progress: &crate::client::ChunkProgress,
     now: Instant,
+    client_start: Instant,
 ) {
     let generation = progress.generation();
     if generation != *seen_progress {
         *seen_progress = generation;
         *deadline = now + CHUNK_IDLE_TIMEOUT;
+    }
+    if let Some(at) = progress.fragment_at() {
+        *deadline = (*deadline).max(client_start + Duration::from_millis(at) + CHUNK_IDLE_TIMEOUT);
     }
 }
 
@@ -197,6 +199,7 @@ pub(super) fn poll_auto_candles(
             &mut item.seen_progress,
             &item.progress,
             now,
+            client._start,
         );
         match pending.auto_candles[i].rx.try_recv() {
             Ok(merged) => {
@@ -217,7 +220,6 @@ pub(super) fn poll_auto_candles(
                             #[cfg(any(test, feature = "diagnostics"))]
                             uid: request_uid,
                             summary,
-                            deadline: engine_pending_deadline(),
                             rx,
                         });
                     } else {
@@ -248,6 +250,10 @@ pub(super) fn poll_auto_candles(
                 }
             }
             Err(error) => {
+                if error == mpsc::TryRecvError::Empty && pending.auto_candles[i].progress.downloaded() {
+                    i += 1;
+                    continue;
+                }
                 // A refusal closes the receiver, but must not shorten the existing retry wait.
                 if pending.auto_candles[i].deadline <= now {
                     let uid = pending.auto_candles.swap_remove(i).uid;
@@ -272,7 +278,6 @@ pub(super) fn poll_auto_candles(
     }
 
     let mut i = 0;
-    let now = Instant::now();
     while i < pending.auto_candles_apply.len() {
         match pending.auto_candles_apply[i].rx.try_recv() {
             Ok(()) => {
@@ -288,7 +293,6 @@ pub(super) fn poll_auto_candles(
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 let applied = pending.auto_candles_apply.swap_remove(i);
-                pending.auto_candles_requested = false;
                 dispatcher.queue_candles_snapshot_event(
                     crate::state::CandlesSnapshotEvent::Failed {
                         #[cfg(any(test, feature = "diagnostics"))]
@@ -300,24 +304,7 @@ pub(super) fn poll_auto_candles(
                 let _ = applied;
                 changed = true;
             }
-            Err(mpsc::TryRecvError::Empty) => {
-                if pending.auto_candles_apply[i].deadline <= now {
-                    let applied = pending.auto_candles_apply.swap_remove(i);
-                    pending.auto_candles_requested = false;
-                    dispatcher.queue_candles_snapshot_event(
-                        crate::state::CandlesSnapshotEvent::Failed {
-                            #[cfg(any(test, feature = "diagnostics"))]
-                            request_uid: Some(applied.uid),
-                            error: "market history worker barrier timed out".to_string(),
-                        },
-                    );
-                    #[cfg(not(any(test, feature = "diagnostics")))]
-                    let _ = applied;
-                    changed = true;
-                } else {
-                    i += 1;
-                }
-            }
+            Err(mpsc::TryRecvError::Empty) => i += 1,
         }
     }
     changed
@@ -338,6 +325,7 @@ pub(super) fn poll_market_history(
             &mut item.seen_progress,
             &item.progress,
             now,
+            client._start,
         );
         match pending.market_history[i].rx.try_recv() {
             Ok(Ok(merged)) => {
@@ -362,7 +350,6 @@ pub(super) fn poll_market_history(
                         .market_history_apply
                         .push(PendingMarketHistoryApply {
                             ticket: item.ticket,
-                            deadline: engine_pending_deadline(),
                             rx,
                         });
                 } else {
@@ -392,7 +379,8 @@ pub(super) fn poll_market_history(
                 });
                 changed = true;
             }
-            Err(mpsc::TryRecvError::Empty) if pending.market_history[i].deadline <= now => {
+            Err(mpsc::TryRecvError::Empty)
+                if !pending.market_history[i].progress.downloaded() && pending.market_history[i].deadline <= now => {
                 let market = pending.market_history[i].ticket.market.clone();
                 let old_uid = pending.market_history[i].uid;
                 client.pending_api.pending_market_history.remove(&old_uid);
@@ -415,7 +403,6 @@ pub(super) fn poll_market_history(
         }
     }
 
-    let now = Instant::now();
     let mut i = 0;
     while i < pending.market_history_apply.len() {
         match pending.market_history_apply[i].rx.try_recv() {
@@ -440,14 +427,6 @@ pub(super) fn poll_market_history(
                 dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Failed {
                     ticket: item.ticket,
                     error: "market-history worker stopped before apply acknowledgement".to_string(),
-                });
-                changed = true;
-            }
-            Err(mpsc::TryRecvError::Empty) if pending.market_history_apply[i].deadline <= now => {
-                let item = pending.market_history_apply.swap_remove(i);
-                dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Failed {
-                    ticket: item.ticket,
-                    error: "market-history apply acknowledgement timed out".to_string(),
                 });
                 changed = true;
             }

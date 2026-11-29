@@ -18,6 +18,10 @@ pub(crate) struct ClientTransport {
     pub(crate) socket: Option<UdpSocket>,
     /// Sliced-datagram reassembly receiver (matches Delphi `SlicingReceiver`).
     pub(crate) recv_slicer: slicing::SlicingReceiver,
+    pub(crate) wide: Option<Box<crate::protocol::wide::Transfers>>,
+    pub(crate) wide_frame_buf: Vec<u8>,
+    pub(crate) bulk_budget: crate::protocol::wide::SendBudget,
+    pub(crate) sliced_balance: i64,
     /// Readiness poller registered on `socket`; `None` when polling is unavailable
     /// (falls back to a 5 ms nonblocking recv probe).
     pub(crate) recv_poller: Option<Poller>,
@@ -69,6 +73,10 @@ impl ClientTransport {
         Self {
             socket: None,
             recv_slicer: slicing::SlicingReceiver::new(),
+            wide: None,
+            wide_frame_buf: Vec::new(),
+            bulk_budget: Default::default(),
+            sliced_balance: 0,
             recv_poller: None,
             recv_events: PollEvents::new(),
             recv_buf: vec![0; 65535],

@@ -311,7 +311,13 @@ println!("Minimum core: {}", compatibility.minimum_core_version);
 println!("{}", compatibility.comment);
 ```
 
-The current requirement is **MoonBot 7.73 N2**, which adds the core-exit entry
+The current requirement is **MoonBot 7.73 N5**. Full candle snapshots, market
+chart archives and order-line snapshots use Wide transfers with progress tied
+to the requested response. Initialization and core-update commands do not wait
+for these downloads, so a compatible N4 core can still be updated from a client
+using this SDK.
+
+N2 adds the core-exit entry
 cancellation setting, manual entry-price correction notices, and `orders().force_cancel()`
 for a selected active order (ignored by older cores), plus Moon Streamer source
 selection, independent reception/distribution, reconnect, diagnostics, subscriber
@@ -357,7 +363,20 @@ process does not trigger another metadata request.
 
 ### Fragmented Response Recovery
 
-The receiver keeps accepted fragments while new unique parts arrive. An
+Full candle snapshots, market chart archives and order-line snapshots use Wide
+transfers. New fragments of the requested response extend its wait before a
+complete application part arrives. Duplicate fragments, Ping packets, other
+requests and a reply association without data do not extend it. A late
+association uses the time the data arrived, not the association's arrival time.
+Completed downloads wait for local parsing and application without restarting
+network delivery. `Ready` still means the data has been applied.
+
+Wide retains the confirmed prefix when it reduces block size after an MTU change
+or a silent large-packet blackhole. Its encrypted replay window is independent
+of ordinary traffic. Incomplete transfers expire after a minute without useful
+progress; completed/superseded receipts remain for two minutes.
+
+The ordinary Sliced receiver keeps accepted fragments while new unique parts arrive. An
 incomplete message expires after a minute without a new valid part; repeated
 parts do not extend that time. Expiration never acknowledges the message as
 complete. A completed message is acknowledged again without another delivery
@@ -365,8 +384,7 @@ within the existing nine-second duplicate window, while its mark remains in
 the bounded completion cache.
 
 Transport acknowledgement confirms fragment receipt, not application-level
-success. Request deadlines, parsing and encrypted-message replay checks remain
-independent; a long transfer can still outlive an application's request.
+success. The other request APIs keep their own deadlines and recovery rules.
 
 ### Init Details
 
@@ -389,8 +407,8 @@ with background refresh traffic.
 Critical BaseCheck/AuthCheck and core-startup-state waits use a 12-second attempt timeout.
 `UpdateMarketsList`, `GetMarketsList`, and the larger strategy schema each get
 45 seconds. Expiry retries only the current step and preserves completed init
-gates. Transport traffic, including unrelated Sliced blocks, never extends an
-application-response deadline.
+gates. Transport traffic, including unrelated blocks, never extends these
+initialization deadlines.
 Server errors and malformed mandatory responses still fail init and leave the
 domain gate closed.
 

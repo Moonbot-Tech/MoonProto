@@ -20,7 +20,7 @@ pub(crate) struct OrderLinesPage {
 pub(crate) fn build_request(uid: u64, market: Option<&str>) -> Vec<u8> {
     let name = market.unwrap_or_default().as_bytes();
     let mut data = Vec::with_capacity(13 + name.len());
-    data.push(57);
+    data.push(59);
     data.extend_from_slice(&CURRENT_PROTO_CMD_VER.to_le_bytes());
     data.extend_from_slice(&uid.to_le_bytes());
     data.push(name.len() as u8);
@@ -55,7 +55,7 @@ mod tests {
     fn requests_encode_one_market_or_all_without_automatic_subscription() {
         for market in [None, Some("BTCUSDT")] {
             let wire = build_request(42, market);
-            assert_eq!(wire[0], 57);
+            assert_eq!(wire[0], 59);
             let request = read_request(&mut wire.as_slice()).unwrap();
             assert_eq!(request.header.uid, 42);
             assert_eq!(request.market, market.unwrap_or_default());

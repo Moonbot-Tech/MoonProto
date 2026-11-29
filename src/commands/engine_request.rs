@@ -375,12 +375,16 @@ pub(crate) fn update_transfer_assets(e_kind: u8) -> Vec<u8> {
 /// consumed through `Client::request_candles_data` or
 /// `commands::candles::CandlesAggregator`.
 pub(crate) fn request_candles_data() -> Vec<u8> {
-    build_engine_request(EngineMethod::RequestCandlesData, "", &[])
+    let mut request = build_engine_request(EngineMethod::RequestCandlesData, "", &[]);
+    request[0] = 5;
+    request
 }
 
 /// `emk_RequestMarketHistory`: request the chart archive for one market.
 pub(crate) fn request_market_history(market_name: &str) -> Vec<u8> {
-    build_engine_request(EngineMethod::RequestMarketHistory, market_name, &[])
+    let mut request = build_engine_request(EngineMethod::RequestMarketHistory, market_name, &[]);
+    request[0] = 6;
+    request
 }
 
 // `emk_GetCoinCardCandles` lives in `commands::candles::get_coin_card_candles`

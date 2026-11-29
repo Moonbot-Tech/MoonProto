@@ -20,8 +20,11 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.73 N4",
-        comment: "7.73 N4 adds on-demand snapshots of existing order lines for one or all core markets: main segments, confirmed moves and temporary endpoints. \
+        minimum_core_version: "7.73 N5",
+        comment: "7.73 N5 is required for full candle snapshots, market chart archives and order-line snapshots through Wide transfers. \
+                  New fragments of the requested response extend its wait; local parsing and history application do not restart the download. \
+                  Earlier compatible cores can still connect and receive core-update commands, but do not answer these new data requests. \
+                  7.73 N4 adds on-demand snapshots of existing order lines for one or all core markets: main segments, confirmed moves and temporary endpoints. \
                   Linux builds also provide saved Ubuntu update status and host-wide maintenance controls. \
                   7.73 N2 adds cancel_buys_on_exit and manual entry-price correction notices. \
                   Older cores do not act on the exit setting or send these notices. \

@@ -1605,7 +1605,6 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         pending.market_history_apply.push(PendingMarketHistoryApply {
             ticket: MarketHistoryTicket::new("ETHUSDT".into(), 3),
-            deadline: Instant::now(),
             rx,
         });
         handle_command(&mut client, &mut dispatcher, RuntimeCommand::UnsubscribeAllTrades, &mut pending);
@@ -1746,6 +1745,81 @@ mod tests {
         schedule_auto_candles_snapshot(&mut client, &mut pending);
         assert!(pending.auto_candles_requested);
         assert_eq!(pending.auto_candles.len(), 1);
+    }
+
+    #[test]
+    fn wide_data_progress_extends_own_wait_using_data_time_not_late_binding_time() {
+        let mut client = ready_client();
+        client._start = Instant::now() - Duration::from_secs(40);
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeAllTrades(false), &mut pending);
+        let uid = pending.auto_candles[0].uid;
+        let original = client._start + Duration::from_secs(15);
+        pending.auto_candles[0].deadline = original;
+        pending.auto_candles[0].progress.mark_fragment(30_000);
+        assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(pending.auto_candles[0].deadline, client._start + Duration::from_secs(45));
+        pending.auto_candles[0].progress.mark_fragment(20_000);
+        assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(pending.auto_candles[0].uid, uid);
+        assert_eq!(pending.auto_candles[0].deadline, client._start + Duration::from_secs(45));
+        // An old DATA timestamp announced now does not grant a fresh 15 seconds.
+        pending.auto_candles[0].deadline = original;
+        let (_, _, stale) = client.api_request_candles_data_async_registered();
+        stale.mark_fragment(20_000);
+        pending.auto_candles[0].progress = stale;
+        assert!(poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+        assert!(pending.auto_candles.is_empty());
+    }
+
+    #[test]
+    fn downloaded_history_waits_for_local_parser_and_apply_without_redownloading() {
+        use crate::state::MarketHistoryTicket;
+        let mut client = ready_client();
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeAllTrades(false), &mut pending);
+        handle_command(&mut client, &mut dispatcher,
+            RuntimeCommand::MarketHistory(MarketHistoryTicket::new("BTCUSDT".into(), 1)), &mut pending);
+        let candle_uid = pending.auto_candles[0].uid;
+        let history_uid = pending.market_history[0].uid;
+        pending.auto_candles[0].deadline = Instant::now() - Duration::from_secs(600);
+        pending.market_history[0].deadline = Instant::now() - Duration::from_secs(600);
+        pending.auto_candles[0].progress.mark_downloaded();
+        pending.market_history[0].progress.mark_downloaded();
+        client.take_send_queues_for_test();
+        for _ in 0..4 {
+            assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            schedule_auto_candles_snapshot(&mut client, &mut pending);
+            assert_eq!(pending.auto_candles[0].uid, candle_uid);
+            assert_eq!(pending.market_history[0].uid, history_uid);
+        }
+        let (candle_tx, candle_rx) = mpsc::channel();
+        let (history_tx, history_rx) = mpsc::channel();
+        pending.auto_candles.clear();
+        pending.market_history.clear();
+        pending.auto_candles_apply.push(PendingAutoCandlesApply {
+            uid: candle_uid, summary: Default::default(), rx: candle_rx,
+        });
+        pending.market_history_apply.push(PendingMarketHistoryApply {
+            ticket: MarketHistoryTicket::new("BTCUSDT".into(), 1), rx: history_rx,
+        });
+        for _ in 0..4 {
+            assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+            assert!(!poll_market_history(&mut client, &mut pending, &mut dispatcher));
+            schedule_auto_candles_snapshot(&mut client, &mut pending);
+            assert!(pending.auto_candles.is_empty());
+            assert_eq!(pending.auto_candles_apply.len(), 1);
+            assert_eq!(pending.market_history_apply.len(), 1);
+        }
+        candle_tx.send(()).unwrap();
+        history_tx.send(Ok(Default::default())).unwrap();
+        assert!(poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+        assert!(poll_market_history(&mut client, &mut pending, &mut dispatcher));
+        let (sliced, high, low) = client.take_send_queues_for_test();
+        assert!(sliced.is_empty() && high.is_empty() && low.is_empty());
     }
 
     #[test]

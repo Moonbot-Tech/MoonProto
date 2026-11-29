@@ -61,6 +61,7 @@ mod protocol_recv_state;
 mod protocol_send;
 mod protocol_sliced_send;
 mod protocol_tick;
+mod protocol_wide;
 mod refresh_clocks;
 mod runtime;
 mod runtime_active_actions;
@@ -523,6 +524,9 @@ impl Client {
             self.server_token,
             &self.session_rnd,
         );
+        if let Some(wide) = self.transport.wide.as_mut() {
+            if wide.session != self.ack_session32_value { wide.bind_session(self.ack_session32_value); }
+        }
     }
 
     fn has_trades_subscription_intent(&self) -> bool {

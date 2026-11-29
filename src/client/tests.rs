@@ -40,3 +40,5 @@ mod event_loop_fairness_tests;
 mod reconnect_timing_tests;
 #[cfg(test)]
 mod service_cmd_tests;
+#[cfg(test)]
+mod wide_tests;

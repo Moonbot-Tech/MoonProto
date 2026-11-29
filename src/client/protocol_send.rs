@@ -49,7 +49,7 @@ impl ProtocolCore<'_> {
         #[cfg(any(test, feature = "diagnostics"))]
         let check_sening_start = crate::client::thread_cpu::ProfileTimer::start();
         self.check_sening_data(
-            &copy_send_list,
+            &mut copy_send_list,
             &mut copy_send_list_h,
             &copy_send_list_l,
             &mut copy_acks,
@@ -78,7 +78,7 @@ impl ProtocolCore<'_> {
 
     pub(crate) fn check_sening_data(
         &mut self,
-        copy_send_list: &[SendItem],
+        copy_send_list: &mut [SendItem],
         copy_send_list_h: &mut [SendItem],
         copy_send_list_l: &[SendItem],
         copy_acks: &mut Vec<SlicedAck>,
@@ -89,7 +89,8 @@ impl ProtocolCore<'_> {
         // retry, remaining Low flush. Keep this exact protocol order.
         self.apply_sliced_send_u_key_cleanup(copy_send_list);
         for item in copy_send_list {
-            self.create_sliced_and_send(item);
+            if item.priority == SendPriority::Wide { self.enqueue_wide(item, cur_tm); }
+            else { self.create_sliced_and_send(item); }
         }
         self.apply_copy_acks(copy_acks, cur_tm);
         self.apply_regular_hl_ack();

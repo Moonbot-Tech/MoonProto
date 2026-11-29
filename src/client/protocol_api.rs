@@ -291,6 +291,7 @@ impl Client {
         };
         if let CandlesChunkResult::Complete(zipped_data) = chunk_result {
             if let Some(partial) = pending_api.pending_candles.remove(&uid) {
+                partial.progress.mark_downloaded();
                 pending_api
                     .chunked_parse
                     .submit_candles(uid, zipped_data, partial.sender);
@@ -334,6 +335,7 @@ impl Client {
             chunk_result
         {
             if let Some(partial) = pending_api.pending_market_history.remove(&uid) {
+                partial.progress.mark_downloaded();
                 pending_api
                     .chunked_parse
                     .submit_market_history(uid, compressed, partial.sender);

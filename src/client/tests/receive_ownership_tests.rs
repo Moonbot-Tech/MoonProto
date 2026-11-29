@@ -61,7 +61,7 @@ fn ordinary_udp_retains_storage_through_transport_crypto_and_delivery() {
     let key = install_server_decode_session(&mut client, 42);
     let wire = build_server_crypted_payload(&key, 1, Command::UI, &[0; 64]);
     let packet = pack_server_packet(&client.cfg.mac_key, Command::Crypted, &wire);
-    let (header, payload) = crate::transport::transport_unpack_with_mac(&client.transport.mac_ctx, &packet, 0).unwrap();
+    let (header, payload) = crate::transport::transport_unpack_with_mac(&client.transport.mac_ctx, &packet, 0, 0).unwrap();
     let expected_ptr = payload.as_ptr().wrapping_add(12 + 16 + crate::protocol::crypted::CRYPTO_HEADER_SIZE);
     let (cmd, payload) = Client::decode_command_payload_owned(&mut client.recv.data_read_state, header.cmd, payload).unwrap();
     assert_eq!(payload.as_ptr(), expected_ptr);

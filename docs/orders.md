@@ -291,7 +291,7 @@ for the request timing, inherited lines, rendering, and local-cache contract.
 
 ## Existing Core Order Lines
 
-MoonBot 7.73 N4 can return both layers of the order lines currently on its
+With MoonBot 7.73 N5, the SDK requests both layers of the order lines currently on its
 charts: main order segments and the original price-move figures. Request one
 market or all markets:
 
@@ -332,7 +332,7 @@ by `line_id`: importing chart figures on the core can produce different geometri
 with the same ID, and the snapshot preserves both.
 
 The core collects both chart layers entirely on its main thread and passes only
-immutable bytes to transport. Pages are bounded by the Sliced payload size;
+immutable bytes to transport. Pages use Wide transfers;
 a long line can cross page boundaries. The SDK reads the assembled pages without
 first concatenating them into another full byte buffer.
 

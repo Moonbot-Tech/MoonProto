@@ -31,8 +31,10 @@ mini-candles, and derived analytics for them.
 In this mode, the library automatically requests the initial full 5-minute
 candle snapshot for the selected storage scope. If the core refuses it or the
 response channel closes, a retry still waits for the existing 15-second idle
-deadline from the request or the last new chunk. Duplicate chunks do not extend
-that deadline. Unsubscribing cancels the pending request; changing the scope
+deadline from the request or the last new part of its response. Wide fragments
+extend this wait even before the first complete chunk. Duplicate fragments and
+unrelated traffic do not extend it. Once downloaded, local parsing and history
+application finish without restarting the request. Unsubscribing cancels the pending request; changing the scope
 starts a request for the new selection. After success, this startup load is
 one-shot for that scope, not a periodic refresh of the core's market table.
 
@@ -157,8 +159,10 @@ Do not infer live packet loss from different live/archive row counts. Repeating
 a chart request replaces the overlap rather than accumulating both versions.
 
 Requests for different markets may run concurrently. MoonProto assembles each
-response by request identity, extends its wait after every new chunk, and
-retries the complete request after 15 seconds without progress. Applications
+response by request identity. New Wide fragments extend its wait before a whole
+chunk is assembled; duplicates and unrelated traffic do not. After 15 seconds
+without download progress, it retries the complete request. Once all bytes have
+arrived, local parsing and application can finish without another download. Applications
 do not assemble chunks or retry protocol packets themselves. Queue the market's
 trades subscription before its chart request; waiting for published readers is
 not necessary. Outside the selected scope, the request fails through

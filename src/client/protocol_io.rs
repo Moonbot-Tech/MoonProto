@@ -39,6 +39,7 @@ impl Client {
             payload,
             self.cfg.transport_mode.to_byte(),
             &mut self.transport.transport_mode_state,
+            self.ack_session32_value,
         );
         // Take the packet out so the borrow checker does not complain about a double
         // &mut self (dispatch_send takes &mut self and does not need send_buf after the
@@ -65,6 +66,7 @@ impl Client {
             payload,
             self.cfg.transport_mode.to_byte(),
             &mut self.transport.transport_mode_state,
+            self.ack_session32_value,
         );
         let packet = std::mem::take(&mut self.transport.send_buf);
         self.dispatch_send(cmd.to_byte(), &packet, extra.as_deref(), addr);

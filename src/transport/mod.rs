@@ -78,6 +78,7 @@ pub(crate) fn pack_client_packet(
     payload: &[u8],
     mask_ver: u8,
     mode_state: &mut ClientTransportModeState,
+    ack_session: u32,
 ) -> Option<Vec<u8>> {
     let hdr = ClientMsgHeader::new(cmd, client_id);
 
@@ -86,8 +87,10 @@ pub(crate) fn pack_client_packet(
     buf.extend_from_slice(&hdr.to_bytes());
     buf.extend_from_slice(payload);
 
-    // MAC: cached SipHash state, with no per-packet key-state recomputation.
-    // Checksum bytes are already zeroed by hdr.to_bytes(), so no extra clearing is needed.
+    if cmd & 0x80 == 0 && crate::protocol::Command::from_byte(cmd).is_wide() {
+        buf[1..5].copy_from_slice(&ack_session.to_le_bytes());
+    }
+    // Wide frames bind the existing hard-session tag into the MAC.
     let mac = mac_ctx.mac(buf);
     buf[1..5].copy_from_slice(&mac.to_le_bytes());
 
@@ -115,7 +118,7 @@ pub(crate) fn transport_unpack(
     mask_ver: u8,
 ) -> Option<(ServerMsgHeader, Vec<u8>)> {
     let mac_ctx = MacContext::new(mac_key);
-    transport_unpack_with_mac(&mac_ctx, raw, mask_ver).map(|(header, payload)| (header, payload.into_vec()))
+    transport_unpack_with_mac(&mac_ctx, raw, mask_ver, 0).map(|(header, payload)| (header, payload.into_vec()))
 }
 
 /// Hot-path unpack with a cached [`MacContext`]: derive the SipHash keyed initial
@@ -130,6 +133,7 @@ pub(crate) fn transport_unpack_with_mac(
     mac_ctx: &MacContext,
     raw: &[u8],
     mask_ver: u8,
+    ack_session: u32,
 ) -> Option<(ServerMsgHeader, crate::protocol::payload::Payload)> {
     let mut buf: Vec<u8> = extended::unwrap_server_packet(raw, normalize_mode(mask_ver))?;
 
@@ -147,7 +151,8 @@ pub(crate) fn transport_unpack_with_mac(
     // place, so MAC verification does not allocate scratch memory per datagram.
     let orig_checksum = hdr.checksum;
     let saved_csum_bytes = [buf[1], buf[2], buf[3], buf[4]];
-    buf[1..5].copy_from_slice(&0u32.to_le_bytes());
+    let tag = if hdr.cmd & 0x80 == 0 && crate::protocol::Command::from_byte(hdr.cmd).is_wide() { ack_session } else { 0 };
+    buf[1..5].copy_from_slice(&tag.to_le_bytes());
     let computed = mac_ctx.mac(&buf);
     buf[1..5].copy_from_slice(&saved_csum_bytes);
     if computed != orig_checksum {
@@ -252,7 +257,7 @@ mod tests {
         let extra = {
             let mut buf = Vec::new();
             let mac_ctx = MacContext::new(&mac_key);
-            pack_client_packet(&mut buf, &mac_ctx, 44, 123, payload, 2, &mut state)
+            pack_client_packet(&mut buf, &mac_ctx, 44, 123, payload, 2, &mut state, 0)
         };
         let packet = build_server_packet(&mac_key, 44, payload);
 

@@ -84,6 +84,10 @@ fn timeout() -> Duration {
 }
 
 impl OrderLineRequests {
+    pub(crate) fn on_progress(&mut self, uid: u64, at: Instant) {
+        if let Some(pending) = self.pending.get_mut(&uid) { pending.deadline = pending.deadline.max(at + timeout()); }
+    }
+
     pub(crate) fn begin(&mut self, ticket: OrderLinesTicket, now: Instant) {
         self.pending.insert(ticket.request_id, PendingLines {
             ticket, deadline: now + timeout(), chunks: ChunkedResponseAggregator::new("OrderLines"),

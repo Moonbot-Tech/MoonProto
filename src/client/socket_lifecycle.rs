@@ -18,6 +18,9 @@ impl Client {
         self.send_lock.lock().reset_tmp_slider();
         self.recv.recvd_slider = Slider::new();
         self.transport.recv_slicer.reset_session();
+        self.transport.wide = None;
+        self.transport.bulk_budget = Default::default();
+        self.transport.sliced_balance = 0;
         self.last_online = 0;
         self.last_sent_hello = NEVER_SENT_MS;
         self.clear_hello_wait_state();
@@ -31,6 +34,7 @@ impl Client {
     pub(crate) fn clear_outbound_session_data(&mut self) {
         self.pending_h.clear();
         self.sending.clear();
+        self.transport.wide = None;
         self.crypt_msg_counter
             .store(INITIAL_CRYPTED_MSG_COUNTER, Ordering::Relaxed);
         self.last_checked_slices = 0;

@@ -13,14 +13,17 @@ fn sliced_path_delay(round_trip_delay: i64, trip_delay_k: f64) -> i64 {
     (round_trip_delay as f64 * trip_delay_k + 10.0).round() as i64
 }
 
+#[cfg(test)]
 fn sliced_cycle_time_ms(actual_sleep_time: f64) -> f64 {
     5.0f64.max(actual_sleep_time).min(15.0)
 }
 
+#[cfg(test)]
 fn sliced_client_limit(can_send_rate: i32, actual_sleep_time: f64) -> usize {
     (can_send_rate as f64 * sliced_cycle_time_ms(actual_sleep_time) * 0.001).round() as usize
 }
 
+#[cfg(test)]
 fn sliced_used_limit_threshold(client_limit: usize) -> usize {
     (client_limit as f64 * 0.8).round() as usize
 }
@@ -31,6 +34,7 @@ impl ProtocolCore<'_> {
         // CopySendList (Sliced) calls `DeleteSendingByKey` before
         // `CreateSlicedObject`. Delphi removes only the first matching entry.
         for item in sliced {
+            if item.priority == SendPriority::Wide { continue; }
             if !item.u_key.is_none() {
                 if let Some(pos) = self
                     .client
@@ -204,13 +208,20 @@ impl ProtocolCore<'_> {
         let _ = msg_num;
     }
 
+    #[cfg(test)]
     pub(crate) fn retry_sliced(&mut self, cur_tm: i64) {
+        let limit = sliced_client_limit(self.client.can_send_rate, self.client.actual_sleep_time);
+        let sent = self.pump_sliced(cur_tm, limit);
+        if sent >= sliced_used_limit_threshold(limit) { self.client.used_sliced_limit = true; }
+    }
+
+    pub(crate) fn pump_sliced(&mut self, cur_tm: i64, client_limit: usize) -> usize {
         #[cfg(any(test, feature = "diagnostics"))]
         let retry_start = crate::client::thread_cpu::ProfileTimer::start();
         #[cfg(any(test, feature = "diagnostics"))]
         let sending_count = self.client.sending.len();
         let client = &mut self.client;
-        if client.sending.is_empty() {
+        if client_limit == 0 || client.sending.is_empty() {
             #[cfg(any(test, feature = "diagnostics"))]
             client
                 .metrics
@@ -222,7 +233,7 @@ impl ProtocolCore<'_> {
                     u8::MAX,
                     sending_count,
                 );
-            return;
+            return 0;
         }
 
         let retry_round_trip_delay = sliced_retry_round_trip_delay(client.round_trip_delay);
@@ -243,7 +254,7 @@ impl ProtocolCore<'_> {
                     u8::MAX,
                     sending_count,
                 );
-            return;
+            return 0;
         }
 
         // TripDelayK adaptation every 2s (matches :975-979). Delphi does this
@@ -259,10 +270,6 @@ impl ProtocolCore<'_> {
         }
 
         let path_delay = sliced_path_delay(retry_round_trip_delay, client.trip_delay_k);
-        // Retry pacing runs every send tick. Use `* 0.001` instead of `/ 1000.0`
-        // so the hot budget calculation avoids floating-point division while
-        // preserving the same rounded byte limit.
-        let client_limit = sliced_client_limit(client.can_send_rate, client.actual_sleep_time);
         let mut bytes_sent_at_once: usize = 0;
         client.last_checked_slices = cur_tm;
 
@@ -311,7 +318,7 @@ impl ProtocolCore<'_> {
                 }
                 sent_on_path_delay |= sliced.mark_block_sent(block_num, cur_tm);
                 to_send_indices.push((idx, block_num));
-                bytes_sent_at_once += slice_len;
+                bytes_sent_at_once += slice_len + 15;
             }
 
             // Sliced.LastChecked = Min(remaining Piece.LastChecked) (matches :996
@@ -348,12 +355,6 @@ impl ProtocolCore<'_> {
             }
         }
 
-        // UsedSlicedLimit flag (matches :1009-1011)
-        let used_limit_threshold = sliced_used_limit_threshold(client_limit);
-        if bytes_sent_at_once >= used_limit_threshold {
-            client.used_sliced_limit = true;
-        }
-
         for (idx, block_num) in to_send_indices {
             let Some(addr) = client.server_socket_addr() else {
                 continue;
@@ -368,6 +369,7 @@ impl ProtocolCore<'_> {
                     slice,
                     client.cfg.transport_mode.to_byte(),
                     &mut client.transport.transport_mode_state,
+                    client.ack_session32_value,
                 )
             };
             let packet = std::mem::take(&mut client.transport.send_buf);
@@ -390,6 +392,7 @@ impl ProtocolCore<'_> {
                 u8::MAX,
                 sending_count,
             );
+        bytes_sent_at_once
     }
 }
 

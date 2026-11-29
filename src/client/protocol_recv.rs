@@ -165,6 +165,7 @@ impl ProtocolCore<'_> {
             &self.client.transport.mac_ctx,
             datagram,
             self.client.cfg.transport_mode.to_byte(),
+            self.client.ack_session32_value,
         );
         #[cfg(any(test, feature = "diagnostics"))]
         {
@@ -393,6 +394,7 @@ impl ProtocolCore<'_> {
         self.client.transport.recv_slicer.do_cleanup();
 
         match Command::from_byte(raw_cmd) {
+            cmd if raw_cmd & 0x80 == 0 && cmd.is_wide() => self.on_wide_packet(cmd, &payload, timestamp_ms, mode),
             Command::Ping => {
                 // Delphi UDPRead treats Ping as an established-session packet:
                 // LastOnline/recv counters are already updated, but before
@@ -678,7 +680,7 @@ impl ProtocolCore<'_> {
         }
     }
 
-    fn finish_decoded_command(
+    pub(crate) fn finish_decoded_command(
         &mut self,
         cmd: u8,
         payload: Payload,

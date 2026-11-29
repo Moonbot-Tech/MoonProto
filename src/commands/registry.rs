@@ -73,6 +73,7 @@ pub(crate) const UK_WATCHDOG_STATE: u8 = 34;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandPriority {
     Sliced,
+    Wide,
     High,
     Low,
 }
@@ -80,7 +81,7 @@ pub(crate) enum CommandPriority {
 impl CommandPriority {
     pub(crate) const fn default_retries(self) -> i32 {
         match self {
-            Self::Sliced => 6,
+            Self::Sliced | Self::Wide => 6,
             Self::High | Self::Low => 3,
         }
     }
@@ -403,6 +404,7 @@ pub(crate) const ORDER_COMMANDS: &[CommandDescriptor] = &[
     // 54..56 are retired cancellation-history commands; their IDs remain reserved.
     cmd_desc!(Command::Order, 57, "TOrderLinesRequest", base = Base, priority = High, direction = Outbound),
     cmd_desc!(Command::Order, 58, "TOrderLinesPage", base = Base, priority = Sliced, direction = Inbound),
+    cmd_desc!(Command::Order, 59, "TOrderLinesRequestV2", base = Base, priority = Wide, direction = Outbound),
     cmd_desc!(
         Command::Order,
         41,
@@ -1068,6 +1070,8 @@ pub(crate) const API_COMMANDS: &[CommandDescriptor] = &[
         ukey = UKeyRule::CandleTimeframeState,
         direction = Inbound
     ),
+    cmd_desc!(Command::API, 5, "TCandlesRequestV2", base = Base, priority = Wide, direction = Outbound),
+    cmd_desc!(Command::API, 6, "TMarketHistoryRequestV2", base = Base, priority = Wide, direction = Outbound),
 ];
 
 pub(crate) const COMMAND_DESCRIPTOR_DOMAINS: &[&[CommandDescriptor]] = &[
@@ -1167,11 +1171,11 @@ mod tests {
 
     #[test]
     fn descriptor_map_covers_known_typed_domains() {
-        assert_eq!(ORDER_COMMANDS.len(), 28);
+        assert_eq!(ORDER_COMMANDS.len(), 29);
         assert_eq!(UI_COMMANDS.len(), 63);
         assert_eq!(STRAT_COMMANDS.len(), 11);
         assert_eq!(BALANCE_COMMANDS.len(), 11);
-        assert_eq!(API_COMMANDS.len(), 5);
+        assert_eq!(API_COMMANDS.len(), 7);
     }
 
     #[test]

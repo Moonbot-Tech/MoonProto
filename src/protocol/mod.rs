@@ -11,6 +11,7 @@ pub(crate) mod handshake;
 pub(crate) mod payload;
 pub(crate) mod slicing;
 pub(crate) mod slider;
+pub(crate) mod wide;
 
 /// MoonProto command ordinal matching Delphi `TMoonProtoCommand`.
 #[allow(unreachable_pub)] // re-exported only by diagnostics builds; normal API hides raw ordinals.
@@ -58,6 +59,13 @@ impl Command {
     pub const TradesResendResponse: Self = Self(35);
     pub const OrderBook: Self = Self(36);
     pub const SessionClose: Self = Self(37);
+    pub const WideData: Self = Self(38);
+    pub const WideACK: Self = Self(39);
+    pub const WideReplace: Self = Self(40);
+    pub const WideReplaceAck: Self = Self(41);
+    pub const WideReplyTo: Self = Self(42);
+
+    pub(crate) const fn is_wide(self) -> bool { self.0 >= 38 && self.0 <= 42 }
 
     /// Convert a wire command byte into the raw Delphi ordinal wrapper.
     /// The compressed flag is stripped exactly like Delphi `GetRealCommand`.
@@ -70,7 +78,7 @@ impl Command {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::SessionClose.0
+        self.0 <= Self::WideReplyTo.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -113,6 +121,11 @@ impl Command {
             Self::TradesResendResponse => "TradesResendResponse",
             Self::OrderBook => "OrderBook",
             Self::SessionClose => "SessionClose",
+            Self::WideData => "WideData",
+            Self::WideACK => "WideACK",
+            Self::WideReplace => "WideReplace",
+            Self::WideReplaceAck => "WideReplaceAck",
+            Self::WideReplyTo => "WideReplyTo",
             _ => "Unknown",
         }
     }

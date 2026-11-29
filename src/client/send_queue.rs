@@ -14,6 +14,7 @@ use crate::protocol::{control, slider::Slider, Command};
 pub(crate) enum SendPriority {
     /// `MPS_Sliced`: large reliable payload sent through the slicing engine.
     Sliced,
+    Wide,
     /// `MPS_High`: small direct payload with ACK/retry handling.
     High,
     /// `MPS_Low`: best-effort low-priority payload, one per send cycle.
@@ -25,6 +26,7 @@ impl From<CommandPriority> for SendPriority {
     fn from(value: CommandPriority) -> Self {
         match value {
             CommandPriority::Sliced => Self::Sliced,
+            CommandPriority::Wide => Self::Wide,
             CommandPriority::High => Self::High,
             CommandPriority::Low => Self::Low,
         }
@@ -258,7 +260,7 @@ pub(crate) struct SendQueues {
 impl SendQueues {
     pub(crate) fn push_send_cmd_int(&mut self, item: SendItem) {
         let queue = match item.priority {
-            SendPriority::Sliced => &mut self.sliced,
+            SendPriority::Sliced | SendPriority::Wide => &mut self.sliced,
             SendPriority::High => &mut self.high,
             SendPriority::Low => &mut self.low,
         };

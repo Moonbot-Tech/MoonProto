@@ -2119,6 +2119,7 @@ fn run_market_history_archive_gate(
     b: &mut Session,
     timeout: Duration,
 ) {
+    let wide_before = a.client.err_emu_diagnostics_snapshot();
     a.take_market_history_events();
     let snapshot = a.state_snapshot();
     let markets = firetest_retained_markets(cfg);
@@ -2161,6 +2162,7 @@ fn run_market_history_archive_gate(
     );
 
     let events = a.take_market_history_events();
+    assert_wide_transfer("three chart archives", &a.client, &wide_before);
     for (requested, current_price) in requests {
         let event = events
             .iter()
@@ -4751,6 +4753,26 @@ fn log_err_emu_pair(label: &str, a: &Session, b: &Session) {
     );
 }
 
+fn assert_wide_transfer(label: &str, client: &MoonClient, before: &ErrEmuDiagnostics) {
+    let after = client.err_emu_diagnostics_snapshot();
+    let count = |commands: &[moonproto::client::ErrEmuCommandDiagnostics]| {
+        commands.iter().find(|cmd| cmd.raw_cmd == Command::WideData.to_byte())
+            .map_or(0, |cmd| cmd.delivered_packets)
+    };
+    let sent = |diag: &ErrEmuDiagnostics| {
+        diag.outgoing_by_cmd.iter().find(|cmd| cmd.raw_cmd == Command::WideData.to_byte())
+            .map_or(0, |cmd| cmd.valid_packets)
+    };
+    let tx = sent(&after) - sent(before);
+    let rx = count(&after.by_cmd) - count(&before.by_cmd);
+    assert!(tx > 0, "{label}: request must use Wide, including small requests");
+    // The snapshot keeps the last nonzero rate, so read the actual test hook.
+    if moonproto::client::ERR_EMU_RATE.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        assert!(rx > 0, "{label}: no Wide response data received");
+    }
+    println!("OK: {label}: Wide DATA sent={tx}, received_under_err_emu={rx}");
+}
+
 fn log_protocol_cpu_pair(label: &str, a: &Session, b: &Session) {
     println!("FIRETEST CPU {label} A: {}", a.protocol_summary());
     println!("FIRETEST CPU {label} B: {}", b.protocol_summary());
@@ -4784,6 +4806,11 @@ fn log_err_emu_snapshot(
     for raw in [
         Command::Sliced.to_byte(),
         Command::SlicedACK.to_byte(),
+        Command::WideData.to_byte(),
+        Command::WideACK.to_byte(),
+        Command::WideReplace.to_byte(),
+        Command::WideReplaceAck.to_byte(),
+        Command::WideReplyTo.to_byte(),
         Command::UI.to_byte(),
         Command::API.to_byte(),
         Command::WhoAreYou.to_byte(),
@@ -8160,6 +8187,7 @@ struct CancelledOrderProbe {
 fn check_cancelled_order_lines(cfg: &FireConfig, a: &mut Session, probe: &CancelledOrderProbe) {
     let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
     let mut late = Session::connect("Order-lines-late", cfg, keys, None);
+    let wide_before = late.client.err_emu_diagnostics_snapshot();
     let one = late.client.orders().request_lines(Some(FIRETEST_SOL_CANCEL_MARKET)).unwrap();
     let all = late.client.orders().request_lines(None).unwrap();
     let mut replies = std::collections::HashMap::new();
@@ -8177,6 +8205,7 @@ fn check_cancelled_order_lines(cfg: &FireConfig, a: &mut Session, probe: &Cancel
         examined = s.order_line_events.len();
         replies.contains_key(&one.request_id) && replies.contains_key(&all.request_id)
     }), "existing-line snapshots did not complete");
+    assert_wide_transfer("late client order lines", &late.client, &wide_before);
     let (lines, segments) = &replies[&one.request_id];
     let segments = segments.as_ref().expect("updated core must return both chart layers");
     assert!(lines.iter().all(|line| line.market == FIRETEST_SOL_CANCEL_MARKET));
@@ -10727,6 +10756,8 @@ fn fire_test_active_library_health() {
             cfg.candles_timeout
         );
         let candles_stats = a.snapshot();
+        // The automatic snapshot starts at subscription time inside Session::connect.
+        assert_wide_transfer("full candles snapshot", &a.client, &ErrEmuDiagnostics::default());
         if let Some(candles) = candles_stats.candles_complete.as_ref() {
             println!(
                 "OK: full candles snapshot {} retained_candles_5m={} newest_age_s={:?}",

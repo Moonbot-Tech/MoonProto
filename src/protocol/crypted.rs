@@ -74,6 +74,7 @@ pub(crate) fn decrypt_command(
     slider: &mut Slider,
 ) -> Option<(u8, Vec<u8>, bool)> {
     let (hdr, mut plaintext) = decrypt_command_no_replay(decode_cipher, encrypted_data)?;
+    if hdr.msg_num & super::wide::MSG_BIT != 0 { return None; }
 
     // Replay protection via slider. Duplicates are expected with UDP retries and
     // are a normal drop path, so keep them out of the default warning log.
@@ -96,8 +97,17 @@ pub(crate) fn decrypt_command(
 
 pub(crate) fn decrypt_command_owned(
     decode_cipher: &Aes128Gcm,
+    payload: Payload,
+    slider: &mut Slider,
+) -> Option<(u8, Payload, bool)> {
+    decrypt_command_owned_on_path(decode_cipher, payload, slider, false)
+}
+
+pub(crate) fn decrypt_command_owned_on_path(
+    decode_cipher: &Aes128Gcm,
     mut payload: Payload,
     slider: &mut Slider,
+    wide: bool,
 ) -> Option<(u8, Payload, bool)> {
     let range = match crypto::decrypt_in_place(decode_cipher, &mut payload, &[]) {
         Some(range) => range,
@@ -112,7 +122,8 @@ pub(crate) fn decrypt_command_owned(
         return None;
     }
     let hdr = CryptoHeader::from_bytes(&payload)?;
-    if !slider.check_revd(hdr.msg_num) {
+    if (hdr.msg_num & super::wide::MSG_BIT != 0) != wide { return None; }
+    if !slider.check_revd(hdr.msg_num & !super::wide::MSG_BIT) {
         log::trace!(target: "moonproto::crypted",
             "replay/duplicate detected: msg_num={} cmd={}", hdr.msg_num, hdr.cmd);
         return None;

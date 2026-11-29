@@ -3,7 +3,7 @@ use crate::commands::chunked_response::{ChunkedPayload, ChunkedResponseAggregato
 use crate::commands::engine_api::EngineMethod;
 use crate::commands::market_history::{parse_market_history_reader, MarketHistoryArchive};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 // =============================================================================
@@ -56,20 +56,38 @@ pub(crate) struct MergedMarketHistory {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ChunkProgress(Arc<AtomicU64>);
+pub(crate) struct ChunkProgress(Arc<ChunkProgressState>);
+
+#[derive(Debug)]
+struct ChunkProgressState {
+    chunks: AtomicU64,
+    fragment_at: AtomicI64,
+    downloaded: AtomicBool,
+}
 
 impl ChunkProgress {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(AtomicU64::new(0)))
+        Self(Arc::new(ChunkProgressState {
+            chunks: AtomicU64::new(0),
+            fragment_at: AtomicI64::new(-1),
+            downloaded: AtomicBool::new(false),
+        }))
     }
 
     pub(crate) fn mark_stored(&self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.chunks.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn generation(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+        self.0.chunks.load(Ordering::Relaxed)
     }
+
+    pub(crate) fn mark_fragment(&self, at: i64) { self.0.fragment_at.fetch_max(at, Ordering::Relaxed); }
+    pub(crate) fn fragment_at(&self) -> Option<u64> {
+        u64::try_from(self.0.fragment_at.load(Ordering::Relaxed)).ok()
+    }
+    pub(crate) fn mark_downloaded(&self) { self.0.downloaded.store(true, Ordering::Relaxed); }
+    pub(crate) fn downloaded(&self) -> bool { self.0.downloaded.load(Ordering::Relaxed) }
 }
 
 pub(crate) struct ChunkedApiParseQueue {

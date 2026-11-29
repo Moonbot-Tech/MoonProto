@@ -181,7 +181,7 @@ affect pre-existing real orders and have no emulator-only scope. All other full
 profile gates still run, including order fills/sells, report replication, session
 resets, strategy synchronization, loss/reconnect recovery, N2 settings and Streamer.
 
-The N4 order-line check covers a simple BUY cancellation and a confirmed BUY
+The order-line check covers a simple BUY cancellation and a confirmed BUY
 move followed by cancellation. After each case a fresh client requests one
 market and all markets. It verifies the retained main segment, native/protocol
 IDs, known prices and identical geometry in both responses; the moved case also
@@ -193,14 +193,44 @@ formats, temporary points, empty results and imported figures sharing an ID.
 status on two fresh Linux connections, including a request queued before Ready.
 It only sends GetState; it does not start or cancel Ubuntu maintenance.
 
-On 2026-11-29, the full emulator profile passed against an updated Linux MoonBot
-7.73 N4 core in 246.04 seconds. It covered candles under 10% packet loss,
-50% loss/reconnect recovery, market archives, report replication, order fills
-and cancellations, both late-client order-line scenarios, strategy/folder
-synchronization, settings and Moon Streamer restoration. The original emulator
-mode was restored, and the core remained running with the same process ID and
-no service restarts. The separate saved Linux status check passed on both fresh
-connections in 1.88 seconds.
+On 2026-11-29, the full emulator profile passed against Linux MoonBot 7.73 N5
+in 247.58 seconds. It received the full snapshot of 911 markets / 386,500 candles
+under 10% packet loss, applied BTC/ETH/SOL chart archives, and fetched both
+late-client order-line scenarios for one and all markets. FireTest verifies
+outgoing Wide DATA for all three request types and incoming Wide DATA while
+packet-loss diagnostics are enabled. The candle request is automatic at
+subscription time, so its counters cover the client's complete lifetime.
+The run also passed 50% loss/reconnect recovery, report replication, emulator
+order fills/cancellations/moves, session profits, strategy/folder synchronization,
+settings and Moon Streamer restoration. The original emulator mode was restored.
+
+The upgrade path was also checked through the real MoonTerminal UI: a cold client
+using this SDK connected to N4, sent the named N5 update, and automatically
+reconnected after the core installed and restarted. The recorded transition took
+34.313 seconds. The terminal displayed N5/Ready and rendered both earlier candles
+and the detailed SOL chart archive through Wide after reconnecting.
+
+Wide regressions cover request-specific fragment progress, late reply binding,
+duplicates, unrelated traffic, local parsing/application delays, session-bound
+MACs for all five frame types, separate encrypted replay windows, small V2
+requests, pre-authorization queues, MTU reduction and buffer release.
+
+For an independent Delphi peer, compile `tests/wide_peer.dpr` with the MoonBot
+`MoonProto` directory on the unit search path. Set `MOONPROTO_DELPHI_WIDE_PEER`
+to the resulting executable and run:
+
+```text
+cargo test --lib rust_delphi_slow_loss -- --ignored --nocapture
+```
+
+The native peer uses the actual Delphi Wide classes. The test exchanges packed
+frames over process pipes with controlled timestamps and loss; it is separate
+from the live UDP FireTest. Three rounds transfer 3,710,013 bytes in both
+directions with exact byte comparison, late reply binding, loss, duplicates,
+explicit MTU reduction and a silent large-packet blackhole. Model completion
+times are 68, 74 and 70 seconds. Each round releases both payload buffers.
+Three further rounds drop all acknowledgements and require idle cleanup on
+both sides. Delphi live heap after cleanup is checked across repeated rounds.
 
 Focused strategy checks on an updated test core (`allow_mutation = true`):
 

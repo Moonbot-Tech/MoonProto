@@ -202,7 +202,7 @@ impl ProtocolCore<'_> {
         }
         self.flush_send_batch();
 
-        self.retry_sliced(cur_tm);
+        self.pump_bulk(cur_tm);
 
         for item in l_items.iter().skip(1) {
             self.batch_send_direct(item);
