@@ -1325,7 +1325,7 @@ mod tests {
     }
 
     #[test]
-    fn chart_public_api_can_follow_subscription_before_any_snapshot() {
+    fn public_requests_can_be_queued_before_any_snapshot() {
         let (tx, rx) = mpsc::channel();
         let client = MoonClient {
             server_time_delta_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
@@ -1353,6 +1353,18 @@ mod tests {
         assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::Ui(UiRuntimeCommand::CoreUpdate {
             uid: queued, version_name, is_release: false,
         }) if queued == uid && version_name == "MoonBot-N6"));
+        for enabled in [true, false] {
+            let ticket = client.settings().set_extreme_memory_mode(enabled).unwrap();
+            let RuntimeCommand::EngineAction { kind, ticket: queued, payload } = rx.try_recv().unwrap() else {
+                panic!("RAM mode action");
+            };
+            assert_eq!(queued, ticket);
+            assert_eq!(kind, crate::events::EngineActionKind::SetExtremeMemoryMode { enabled });
+            assert_eq!(payload[0], 2);
+            assert_eq!(payload[11], 40);
+            assert_eq!(&payload[12..], &[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, u8::from(enabled)]);
+            assert_eq!(engine_request_uid(&payload), ticket.request_uid);
+        }
         assert!(rx.try_recv().is_err());
     }
 

@@ -797,6 +797,8 @@ mod optimization_bench;
 mod strategy_refresh_tests;
 #[cfg(test)]
 mod moon_streamer_tests;
+#[cfg(test)]
+mod extreme_memory_tests;
 
 #[cfg(test)]
 mod tests {

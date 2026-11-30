@@ -193,6 +193,10 @@ pub(crate) fn moon_stream_reception(enabled: bool) -> Vec<u8> {
     build_engine_request_full(EngineMethod::MoonStreamSettings, "", &[], &[5, u8::from(enabled)])
 }
 
+pub(crate) fn set_extreme_memory_mode(enabled: bool) -> Vec<u8> {
+    build_engine_request_full(EngineMethod::SetExtremeMemoryMode, "", &[], &[u8::from(enabled)])
+}
+
 /// `emk_GetMarketsList`: fetch the full market list.
 pub(crate) fn get_markets_list() -> Vec<u8> {
     build_engine_request(EngineMethod::GetMarketsList, "", &[])

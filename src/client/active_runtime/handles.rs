@@ -1032,6 +1032,18 @@ impl MoonSettings<'_> {
         self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::MoonStream(enabled)))
     }
 
+    /// Save extreme RAM savings mode on a Linux systemd core (MoonBot 7.73 N7+).
+    /// Changing the running mode restarts the core; setting the same value does not.
+    ///
+    /// The ticket matches `Event::EngineAction`, including the core's error text.
+    /// Success acknowledges the request, not completion of a restart.
+    /// The connection may close before the reply arrives. After reconnect, read
+    /// `snapshot().kernel_health().extreme_memory_mode` for the actual running mode.
+    pub fn set_extreme_memory_mode(&self, enabled: bool) -> Result<EngineActionTicket, MoonClientError> {
+        self.client.queue_engine_action(crate::events::EngineActionKind::SetExtremeMemoryMode { enabled },
+            crate::commands::engine_request::set_extreme_memory_mode(enabled))
+    }
+
     /// Queue the complete compact client-settings snapshot.
     ///
     /// The current core forces auto-start, detection and strategy startup flags

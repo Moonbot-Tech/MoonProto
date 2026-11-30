@@ -10418,6 +10418,35 @@ fn run_problems_gate(cfg: &FireConfig, keys: ImportedKeys, a: &mut Session, b: &
 }
 
 #[test]
+#[ignore = "live Linux MoonBot 7.73 N7 required; saves the current RAM mode without restarting"]
+fn fire_test_extreme_memory_mode() {
+    let _live_test_lock = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    assert!(cfg.allow_mutation, "RAM mode test writes the current setting");
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _err_emu = ErrEmuGuard::set(0);
+    let mut a = Session::connect("RAM-A", &cfg, keys, None);
+    let mut b = Session::connect("RAM-B", &cfg, keys, None);
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "RAM mode Ping", |a, b|
+        [a, b].into_iter().all(|session| session.state_snapshot().kernel_health().extreme_memory_mode.is_some())));
+    let original = a.state_snapshot().kernel_health().extreme_memory_mode.unwrap();
+    let ticket = a.client.settings().set_extreme_memory_mode(original).unwrap();
+    let mut result = None;
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "RAM mode receipt", |a, _| {
+        result = a.engine_action_events.iter().find(|event| ticket.matches(event)).cloned();
+        result.is_some()
+    }));
+    let result = result.unwrap();
+    assert!(result.success, "RAM mode rejected: {} {}", result.error_code, result.error_msg);
+    for session in [&a, &b] {
+        assert_eq!(session.state_snapshot().kernel_health().extreme_memory_mode, Some(original));
+        assert_eq!(session.snapshot().parse_failed, 0);
+    }
+    assert!(!b.engine_action_events.iter().any(|event| ticket.matches(event)));
+    println!("FIRETEST_EXTREME_MEMORY_MODE_PASS: current mode {original} acknowledged; no mode change requested");
+}
+
+#[test]
 #[ignore = "live MoonBot 7.73 N2 required; changes and restores only Moon Streamer settings"]
 fn fire_test_moon_streamer_controls() {
     let _live_test_lock = firetest_live_test_lock();

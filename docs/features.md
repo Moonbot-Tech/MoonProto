@@ -104,6 +104,7 @@ See [strategies](strats.md), [UI and settings](ui.md), and [events](events.md).
 | Runtime state | Whether the market runtime is started and whether AutoDetect is active. | Read `snapshot.settings().runtime_state`; `restart_now()` requests the normal start/restart flow. |
 | License and MoonCredits | Current core license/module permissions and MoonCredits balances. | Read `snapshot.settings().kernel_license_state`; refresh with `client.settings().request_kernel_license_state()`. |
 | Core health | Core process CPU/memory, host CPU/free memory, logical CPU count, client/core RTT, core/exchange order API request latency, and extreme RAM savings mode. | `Event::KernelHealth` and `snapshot.kernel_health()`. |
+| Extreme RAM savings | Save the Linux core's RAM mode and restart its service when changed (N7+). | `settings().set_extreme_memory_mode(enabled)`; actual mode in kernel health. |
 | Core diagnostic problems | Confirmed detector findings, including memory, network, and exchange restrictions. | `snapshot.settings().problems`, `SettingsEvent::ProblemConfirmed` / `ProblemsUpdated`, `client.settings().clear_problems()` / `test_problem(...)`; see [problems](problems.md). |
 | News and tags | Retained/live news JSON with same-ID translation updates plus the latest complete tags catalog. | `Event::News` and `snapshot.news()`. |
 | Core Telegram reader | Enable the reader, phone/QR login, codes, 2FA, registration, proxy and logout on the core's shared service. | `client.telegram()`, `SettingsEvent::TelegramUpdated`; see [Telegram](telegram.md). |

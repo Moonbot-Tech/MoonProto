@@ -415,6 +415,28 @@ available controls rather than sending the new requests to probe an old core.
 it is no longer `Copy` because update progress owns its error text. It does not
 implement `Eq` because the diagnostics contain floating-point percentages.
 
+### Extreme RAM Savings Mode
+
+On a Linux systemd core running MoonBot **7.73 N7+**, use:
+
+```rust
+let ticket = client.settings().set_extreme_memory_mode(true)?;
+```
+
+Pass `false` to disable it. The core saves the setting and restarts its service
+when the requested mode differs from the running mode. Repeating the current
+value does not restart it. The mode restricts the market catalogue and history;
+explain these limits before the user enables it.
+
+Match `Event::EngineAction(result)` with `ticket.matches(&result)` to receive
+the core's acknowledgement or `error_code` / `error_msg`. Success confirms the
+setting and, when needed, the restart request. The service may disconnect before
+its reply is delivered, so a missing reply does not establish that the change
+failed. After reconnect, read `snapshot.kernel_health().extreme_memory_mode`
+for the actual running mode. The SDK does not change this value optimistically
+or submit the action again after a timeout or reconnect.
+If restarting fails after saving, the choice remains saved for the next start.
+
 ### Starting and Stopping the Core
 
 `client.settings().restart_now()?` queues the normal MoonBot restart-now action:

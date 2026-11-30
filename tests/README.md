@@ -198,6 +198,12 @@ Set `MOONPROTO_FIRETEST_PROFILE = "full"` for the full health scenario. Keep the
 exact name filter: without it, Cargo also runs the separate ignored tests below;
 the quick-profile setting does not make those tests read-only.
 
+`fire_test_extreme_memory_mode` targets a Linux systemd core running N7+. It
+resubmits the mode reported by Ping, checks the addressed receipt and both
+clients' retained mode, and requests no mode change or restart. Local tests
+cover ON/OFF encoding, encrypted delivery, core errors, and timeout handling
+without predicting the running mode or resubmitting the command.
+
 The private config selects the order backend with `order_mode = emulator` or
 `order_mode = exchange` (legacy default). Emulator mode keeps the core's emulator
 switch enabled throughout the full profile and restores its original value even

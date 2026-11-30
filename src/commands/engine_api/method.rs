@@ -124,6 +124,8 @@ impl EngineMethod {
     pub const MoonStreamSettings: Self = Self(38);
     /// Manually fetch a chart archive from ChartServer through the core.
     pub const RequestServerChart: Self = Self(39);
+    /// Save extreme RAM savings mode and restart the Linux core when changed.
+    pub const SetExtremeMemoryMode: Self = Self(40);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -137,7 +139,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::RequestServerChart.0
+        self.0 <= Self::SetExtremeMemoryMode.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -182,6 +184,7 @@ impl EngineMethod {
             Self::GetStrategiesSnapshot => "GetStrategiesSnapshot",
             Self::MoonStreamSettings => "MoonStreamSettings",
             Self::RequestServerChart => "RequestServerChart",
+            Self::SetExtremeMemoryMode => "SetExtremeMemoryMode",
             _ => "Unknown",
         }
     }
@@ -224,6 +227,9 @@ mod tests {
         assert_eq!(EngineMethod::from_byte(39), EngineMethod::RequestServerChart);
         assert_eq!(EngineMethod::RequestServerChart.name(), "RequestServerChart");
         assert!(EngineMethod::RequestServerChart.is_known());
+        assert_eq!(EngineMethod::from_byte(40), EngineMethod::SetExtremeMemoryMode);
+        assert_eq!(EngineMethod::SetExtremeMemoryMode.name(), "SetExtremeMemoryMode");
+        assert!(EngineMethod::SetExtremeMemoryMode.is_known());
         assert_eq!(EngineMethod::from_byte(0), EngineMethod::None);
     }
 

@@ -228,6 +228,8 @@ and disables some market-data features. Applications can use it to explain
 these limits and the core's recommendation to use this mode for passive data
 collection rather than terminal trading. It is independent of the SDK's
 `Compact` runtime profile.
+Use [`settings().set_extreme_memory_mode(enabled)`](ui.md#extreme-ram-savings-mode)
+to change it on Linux systemd cores running MoonBot 7.73 N7 or later.
 
 `core_round_trip_ms` is `None` until a Ping with a valid nonnegative RTT arrives.
 `Some(0)` means a zero was received: it can be a fast round trip rounded to

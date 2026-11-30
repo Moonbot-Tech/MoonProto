@@ -274,6 +274,8 @@ pub enum EngineActionKind {
     SetMaMode {
         ma_mode: bool,
     },
+    /// Save the Linux core's RAM mode and request its service restart if changed.
+    SetExtremeMemoryMode { enabled: bool },
     TransferAsset {
         asset: String,
         qty: f64,
