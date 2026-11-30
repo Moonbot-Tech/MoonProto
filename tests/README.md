@@ -67,6 +67,17 @@ application examples: some are intentionally low-level protocol guards.
 
 ## Runtime / Protocol Unit Tests
 
+`fire_test_core_update_progress` targets a dedicated MoonBot 7.73 N6 test core.
+It requests a randomly named missing beta build, checks that only the requester
+receives its correlated error, both clients retain the failure, and a late
+client recovers the same state. It requires `allow_mutation=true`: the core's
+normal named-update path enables beta acceptance, which this probe leaves enabled.
+It does not install a package. Run it with
+`cargo test --features diagnostics --test fire_test fire_test_core_update_progress -- --ignored --nocapture`.
+Local tests cover all four stages, UTF-8 errors, absent/truncated tails,
+packet UID versus request UID, startup recovery, new-process clearing, and
+an earlier startup response arriving after a live update.
+
 `fire_test_server_chart` is a separate read-only gate for MoonBot 7.73 N6 with
 ChartServer access. It requests history through the public API, checks the raw
 received count and UTC range against the applied summary, verifies Wide traffic,

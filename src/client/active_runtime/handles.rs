@@ -962,7 +962,7 @@ impl MoonStreamer<'_> {
     /// Select the last custom address reported by the core, without enabling reception.
     pub fn use_last_custom_server(&self) -> Result<EngineActionTicket, MoonClientError> {
         let ip = self.client.snapshot()
-            .and_then(|s| s.settings().runtime_state.and_then(|s| s.moon_streamer))
+            .and_then(|s| s.settings().runtime_state.as_ref().and_then(|s| s.moon_streamer))
             .and_then(|s| s.last_custom_server)
             .ok_or(MoonClientError::StateUnavailable("Moon Streamer has no reported custom address"))?;
         self.set_source(crate::state::MoonStreamerSource::Custom(ip))
@@ -1132,16 +1132,18 @@ impl MoonSettings<'_> {
 
     /// Update only the connected core. Other terminals do not receive an update instruction.
     /// An empty name with `is_release=true` requests the current release.
-    /// Observe `SettingsEvent::CoreUpdateResult` for the download/preparation result.
-    /// Older cores ignore this request; never fall back to the broadcast update.
+    /// Returns the request UID written to the wire. Match it to
+    /// `SettingsEvent::CoreUpdateResult.reply_to` and `runtime_state.core_update.request_uid`.
     pub fn request_core_update(
         &self,
         version_name: impl Into<String>,
         is_release: bool,
-    ) -> Result<(), MoonClientError> {
+    ) -> Result<u64, MoonClientError> {
+        let uid = random_nonzero_u64();
         self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::CoreUpdate {
-            version_name: version_name.into(), is_release,
-        }))
+            uid, version_name: version_name.into(), is_release,
+        }))?;
+        Ok(uid)
     }
 
     /// Get the saved Ubuntu status, or submit a host-wide operation against its displayed revision.

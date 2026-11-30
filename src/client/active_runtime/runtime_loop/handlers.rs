@@ -656,8 +656,8 @@ fn handle_ui_command(
             client.ui_linux_update(uid, action, revision);
             false
         }
-        UiRuntimeCommand::CoreUpdate { version_name, is_release } => {
-            client.ui_core_update(&version_name, is_release);
+        UiRuntimeCommand::CoreUpdate { uid, version_name, is_release } => {
+            client.ui_core_update(uid, &version_name, is_release);
             false
         }
         UiRuntimeCommand::DownloadSettingsSnapshot(path) => {

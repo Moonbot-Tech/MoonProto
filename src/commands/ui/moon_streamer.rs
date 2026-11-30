@@ -34,6 +34,7 @@ struct WireMoonStreamerState {
 }
 
 const _: [(); 78] = [(); std::mem::size_of::<WireMoonStreamerState>()];
+pub(super) const WIRE_SIZE: usize = std::mem::size_of::<WireMoonStreamerState>();
 
 pub(super) fn parse(data: &[u8], receive_enabled: bool) -> Option<MoonStreamerState> {
     let wire = WireMoonStreamerState::read_from_prefix(data).ok()?.0;
@@ -147,10 +148,6 @@ mod tests {
         settings.apply(UICommand::parse(&raw[..18]).unwrap());
         assert!(settings.runtime_state.unwrap().moon_streamer.is_none());
         assert!(retained.runtime_state.unwrap().moon_streamer.is_some());
-        let mut future = raw.clone();
-        future.extend_from_slice(b"future tail");
-        let UICommand::RuntimeState(future) = UICommand::parse(&future).unwrap() else { panic!() };
-        assert_eq!(future, retained.runtime_state.unwrap());
     }
 
     #[test]

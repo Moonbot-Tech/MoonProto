@@ -308,7 +308,7 @@ fn dispatcher_applies_runtime_state() {
         events.as_slice(),
         [Event::Settings(SettingsEvent::RuntimeStateUpdated)]
     ));
-    let runtime = dispatcher.settings().runtime_state.unwrap();
+    let runtime = dispatcher.settings().runtime_state.as_ref().unwrap();
     assert!(runtime.is_started);
     assert!(!runtime.auto_detect_active);
 }

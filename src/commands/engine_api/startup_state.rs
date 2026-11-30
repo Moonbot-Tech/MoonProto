@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(state.profit.rep_total_profit, 123.5);
         let mut dispatcher = crate::events::EventDispatcher::new();
         dispatcher.apply_startup_state(state);
-        assert_eq!(dispatcher.settings().runtime_state.unwrap().prepared_release_version, Some(773));
+        assert_eq!(dispatcher.settings().runtime_state.as_ref().unwrap().prepared_release_version, Some(773));
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
             assert_eq!(state.profit.rep_total_profit, 123.5);
             let mut dispatcher = crate::events::EventDispatcher::new();
             dispatcher.apply_startup_state(state);
-            assert_eq!(dispatcher.settings().runtime_state.unwrap().moon_stream_enabled, Some(enabled));
+            assert_eq!(dispatcher.settings().runtime_state.as_ref().unwrap().moon_stream_enabled, Some(enabled));
         }
     }
 
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(state.profit.rep_total_profit, 123.5);
         let mut dispatcher = crate::events::EventDispatcher::new();
         dispatcher.apply_startup_state(state);
-        let runtime = dispatcher.settings().runtime_state.unwrap();
+        let runtime = dispatcher.settings().runtime_state.as_ref().unwrap();
         assert_eq!(runtime.moon_streamer.unwrap().receiver.trades_per_second, 1234);
         assert_eq!(runtime.moon_stream_enabled, Some(true));
     }

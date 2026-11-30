@@ -58,7 +58,7 @@ fn targeted_update_result_never_becomes_a_terminal_update() {
         let command = UICommand::parse(&payload).unwrap();
         assert!(
             matches!(SettingsState::new().apply(command), Some(SettingsEvent::CoreUpdateResult {
-            version_name, is_release: false, error: actual,
+            version_name, is_release: false, error: actual, reply_to: None,
         }) if version_name == "missing-build" && actual == error)
         );
     }

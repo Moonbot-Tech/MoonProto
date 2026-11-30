@@ -127,9 +127,11 @@ pub enum SettingsEvent {
         is_release: bool,
     },
     /// Result of a targeted core update download, sent only to its requester.
-    /// An empty error means the package is ready and installation was requested.
+    /// An empty error means the package is ready; preparation may still fail afterward.
     /// It does not confirm installation or ask this terminal to update itself.
     CoreUpdateResult {
+        /// Original request UID; absent when the core did not include correlation.
+        reply_to: Option<u64>,
         version_name: String,
         is_release: bool,
         error: String,
@@ -305,6 +307,7 @@ impl SettingsState {
             | UICommand::Shutdown { .. } => None,
 
             UICommand::UpdateVersion(u) if u.only_this_core => Some(SettingsEvent::CoreUpdateResult {
+                reply_to: u.reply_to,
                 version_name: u.version_name,
                 is_release: u.is_release,
                 error: u.error,
@@ -700,6 +703,7 @@ mod tests {
             prepared_release_version: Some(773),
             moon_stream_enabled: Some(true),
             moon_streamer: None,
+            core_update: None,
         }));
         assert!(matches!(ev, Some(SettingsEvent::RuntimeStateUpdated)));
         let runtime = st.runtime_state.unwrap();

@@ -29,7 +29,7 @@ fn streamer_request_uses_encrypted_transport_and_publishes_state_before_completi
     poll_engine_actions(&mut pending.engine_actions, &mut d, &client.pending_api.api_pending, 0);
     let published = RwLock::new(None);
     let events = take_queued_events_and_publish_snapshot(&client, &mut d, &published, false);
-    assert!(published.read().as_ref().unwrap().state_arc().settings().runtime_state.unwrap().moon_streamer.is_some());
+    assert!(published.read().as_ref().unwrap().state_arc().settings().runtime_state.as_ref().unwrap().moon_streamer.is_some());
     assert!(matches!(&events[..], [Event::Settings(crate::state::SettingsEvent::RuntimeStateUpdated),
         Event::EngineAction(event)] if ticket.matches(event) && event.success));
     assert!(client.pending_api.api_pending.dispatch(response).is_some(), "completed requests must not consume duplicates");

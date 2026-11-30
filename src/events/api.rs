@@ -332,7 +332,7 @@ mod startup_tests {
         let mut dispatcher = EventDispatcher::new();
         let data = startup_state_fixture();
         dispatcher.apply_startup_state(parse_startup_state(&data).unwrap());
-        assert!(dispatcher.settings.runtime_state.unwrap().is_started);
+        assert!(dispatcher.settings.runtime_state.as_ref().unwrap().is_started);
         assert!(dispatcher.settings.kernel_license_state.is_some());
         assert_eq!(dispatcher.settings.profit_state.unwrap().rep_total_profit, 123.5);
         assert_eq!(dispatcher.settings.hyperliquid_requests_left, Some(321));
@@ -355,8 +355,8 @@ mod startup_tests {
         dispatcher.settings.hyperliquid_requests_left = Some(999);
         dispatcher.strats.apply(StratCommand::RuntimeState(StratRuntimeState { strategies_running: false }));
         dispatcher.apply_startup_state(parse_startup_state(&data).unwrap());
-        assert!(!dispatcher.settings.runtime_state.unwrap().is_started);
-        assert_eq!(dispatcher.settings.runtime_state.unwrap().prepared_release_version, Some(773));
+        assert!(!dispatcher.settings.runtime_state.as_ref().unwrap().is_started);
+        assert_eq!(dispatcher.settings.runtime_state.as_ref().unwrap().prepared_release_version, Some(773));
         assert_eq!(dispatcher.settings.kernel_license_state.unwrap().order_count, 42);
         assert_eq!(dispatcher.settings.hyperliquid_requests_left, Some(999));
         assert_eq!(dispatcher.strats.strategies_running(), Some(false));

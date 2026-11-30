@@ -3,6 +3,7 @@
 #![cfg_attr(feature = "diagnostics", allow(dead_code))]
 
 use super::*;
+use crate::commands::strict_read::{read_u8, read_u64};
 impl UICommand {
     /// Parse a TBaseUICommand payload (after MPC_UI dispatch in data_read_int).
     /// Wire-format: `cmd_id:u8 + ver:u16 + UID:u64 + class-specific`.
@@ -103,11 +104,15 @@ impl UICommand {
                 } else {
                     (false, String::new())
                 };
+                let reply_to = if ver >= 5 && pos < payload.len() {
+                    Some(read_u64(payload, &mut pos)?)
+                } else { None };
                 Some(UICommand::UpdateVersion(UpdateVersion {
                     uid,
                     version_name,
                     is_release,
                     only_this_core,
+                    reply_to,
                     error,
                 }))
             }
@@ -304,6 +309,19 @@ impl UICommand {
                 let moon_stream_enabled = read_bool(payload, &mut pos);
                 let moon_streamer = moon_stream_enabled.and_then(|enabled|
                     super::moon_streamer::parse(&payload[pos..], enabled));
+                let core_update = if moon_streamer.is_some() && payload.len() > pos + super::moon_streamer::WIRE_SIZE {
+                    pos += super::moon_streamer::WIRE_SIZE;
+                    let request_uid = read_u64(payload, &mut pos)?;
+                    let phase = match read_u8(payload, &mut pos)? {
+                        1 => CoreUpdatePhase::Downloading,
+                        2 => CoreUpdatePhase::Preparing,
+                        3 => CoreUpdatePhase::Closing,
+                        4 => CoreUpdatePhase::Failed,
+                        _ => return None,
+                    };
+                    let error = if phase == CoreUpdatePhase::Failed { read_string(payload, &mut pos)? } else { String::new() };
+                    Some(CoreUpdateProgress { request_uid, phase, error })
+                } else { None };
                 Some(UICommand::RuntimeState(RuntimeStateCommand {
                     uid,
                     is_started,
@@ -311,6 +329,7 @@ impl UICommand {
                     prepared_release_version,
                     moon_stream_enabled,
                     moon_streamer,
+                    core_update,
                 }))
             }
 

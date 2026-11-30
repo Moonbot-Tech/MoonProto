@@ -1348,6 +1348,11 @@ mod tests {
         let manual = client.history().request_server_chart("BTCUSDT").unwrap();
         assert_ne!(manual.id(), ticket.id());
         assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::MarketHistory(queued, EngineMethod::RequestServerChart) if queued == manual));
+        let uid = client.settings().request_core_update("MoonBot-N6", false).unwrap();
+        assert_ne!(uid, 0);
+        assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::Ui(UiRuntimeCommand::CoreUpdate {
+            uid: queued, version_name, is_release: false,
+        }) if queued == uid && version_name == "MoonBot-N6"));
         assert!(rx.try_recv().is_err());
     }
 

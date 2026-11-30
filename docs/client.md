@@ -311,7 +311,8 @@ println!("Minimum core: {}", compatibility.minimum_core_version);
 println!("{}", compatibility.comment);
 ```
 
-The current requirement is **MoonBot 7.73 N5**. Full candle snapshots, market
+The current requirement is **MoonBot 7.73 N6** for manual ChartServer downloads
+and addressed core-update progress correlated by request UID. Full candle snapshots, market
 chart archives and order-line snapshots use Wide transfers with progress tied
 to the requested response. Initialization and core-update commands do not wait
 for these downloads, so a compatible N4 core can still be updated from a client

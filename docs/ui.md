@@ -43,7 +43,7 @@ for event in client.drain_events() {
             }
             SettingsEvent::RuntimeStateUpdated => {
                 let Some(state) = client.snapshot() else { continue; };
-                if let Some(runtime) = state.settings().runtime_state {
+                if let Some(runtime) = state.settings().runtime_state.as_ref() {
                     redraw_runtime_controls(runtime.is_started, runtime.auto_detect_active);
                 }
             }
@@ -178,7 +178,7 @@ updater through `prepared_release_version` in the retained runtime state:
 
 ```rust
 if let Some(snapshot) = client.snapshot() {
-    let prepared = snapshot.settings().runtime_state
+    let prepared = snapshot.settings().runtime_state.as_ref()
         .and_then(|state| state.prepared_release_version);
     if let Some(version) = prepared.filter(|version| *version > 0) {
         println!("Core update ready: {}.{:02}", version / 100, version % 100);
@@ -199,19 +199,39 @@ There are two independent update flows:
 | Call | Scope | Event |
 | --- | --- | --- |
 | `request_release_update()` / `request_version_update(name)` | Existing coordinated update, including terminal notifications | `VersionUpdate` |
-| `request_core_update(name, is_release)` | Only the connected core | `CoreUpdateResult` |
+| `request_core_update(name, is_release)` | Only the connected core; returns its request UID | `CoreUpdateResult` and retained `runtime_state.core_update` |
 
-For a core-only release update, call `client.settings().request_core_update("", true)?`.
-For a named build, pass its name and `false`. The result is sent only to the
-requesting client. `CoreUpdateResult.error` is empty when the package is ready
-and installation has been requested; this does **not** confirm that the new
-process has started. Reconnect and inspect the core version to confirm installation.
-A nonempty error describes the download/preparation failure. This event must
-never start the terminal's own updater.
+For a release, use an empty name and `true`; for a named test build, use its name
+and `false`. MoonBot 7.73 N6 reports the request identity and current stage:
 
-Older cores ignore the core-only request. The library deliberately does not
-fall back to the coordinated update or report queued intent as success. The
-existing coordinated methods keep their original wire format and behavior.
+```rust
+let request_uid = client.settings().request_core_update("MoonBot-N6", false)?;
+// After SettingsEvent::RuntimeStateUpdated, or when reading the initial snapshot:
+if let Some(snapshot) = client.snapshot() {
+    if let Some(progress) = snapshot.settings().runtime_state.as_ref()
+        .and_then(|runtime| runtime.core_update.as_ref())
+    {
+        if progress.request_uid == request_uid {
+            println!("{:?}: {}", progress.phase, progress.error);
+        }
+    }
+}
+```
+
+`CoreUpdatePhase` is `Downloading`, `Preparing`, `Closing`, or `Failed`.
+`Failed` carries the core's error text. This state is broadcast to all terminals
+and included in the initial snapshot for a client joining the same running
+process. Before the first addressed update, `core_update` is `None`. A later
+request replaces the previous progress; this is current state, not an event log.
+
+`CoreUpdateResult` is sent only to the requesting terminal. Its `reply_to`
+identifies the original request (`None` when correlation was not supplied),
+independently of the response packet's own identity. Empty `error` means the
+package is ready. Preparation can still fail afterward; observe the retained
+stage as well. Neither package readiness nor `Closing` confirms installation.
+The restarted process begins without the previous progress: reconnect and
+inspect its version to confirm the update. Never launch the terminal's updater
+in response to `CoreUpdateResult`.
 
 `request_release_update()` asks the server to start the normal release update
 flow. `request_version_update(version_name)` asks for a named beta/test build.
@@ -296,12 +316,11 @@ passive-mode state or Moon Streamer switch changes. Read it from
 `SettingsEvent::RuntimeStateUpdated`.
 
 ```rust
-if let Some(runtime) = client
-    .snapshot()
-    .and_then(|state| state.settings().runtime_state)
-{
-    set_start_button(runtime.is_started);
-    set_auto_detect_indicator(runtime.auto_detect_active);
+if let Some(snapshot) = client.snapshot() {
+    if let Some(runtime) = snapshot.settings().runtime_state.as_ref() {
+        set_start_button(runtime.is_started);
+        set_auto_detect_indicator(runtime.auto_detect_active);
+    }
 }
 ```
 
@@ -353,7 +372,7 @@ retained before completion is emitted. Changes are also broadcast to other
 clients. The library does not optimistically change settings or replay stale
 choices when reconnecting.
 
-Read `snapshot().settings().runtime_state.and_then(|s| s.moon_streamer)` after
+Read `snapshot().settings().runtime_state.as_ref().and_then(|s| s.moon_streamer)` after
 `SettingsEvent::RuntimeStateUpdated`. The full state is recovered during Init.
 Configuration and activity have distinct meanings:
 
@@ -392,8 +411,9 @@ ON/OFF arriving through runtime state; it has no correlated save-result reply.
 Earlier cores report that switch as `None` too. Use advertised state to select
 available controls rather than sending the new requests to probe an old core.
 
-`RuntimeStateCommand` remains `Copy` and `PartialEq`; it no longer implements
-`Eq` because the extended diagnostics contain floating-point percentages.
+`RuntimeStateCommand` is `Clone` and `PartialEq`. Read it with `.as_ref()`;
+it is no longer `Copy` because update progress owns its error text. It does not
+implement `Eq` because the diagnostics contain floating-point percentages.
 
 ### Starting and Stopping the Core
 

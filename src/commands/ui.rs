@@ -1399,7 +1399,9 @@ pub struct UpdateVersion {
     pub is_release: bool,
     /// True for a targeted core download result; never a terminal-update instruction.
     pub only_this_core: bool,
-    /// Download/preparation error. Empty means the package is ready, not installed.
+    /// UID of the addressed request. Absent when the core did not include correlation.
+    pub reply_to: Option<u64>,
+    /// Refusal/download error. Empty means the package is ready, not installed.
     pub error: String,
 }
 
@@ -2018,7 +2020,7 @@ pub struct OrdersHistoryRequest {
 /// runtime is started and whether automatic detection is active. It is broader
 /// than `TStratRuntimeState`: strategies may be running/stopped independently
 /// from the core market/passive-mode state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeStateCommand {
     #[cfg(any(test, feature = "diagnostics"))]
     #[doc(hidden)]
@@ -2038,6 +2040,27 @@ pub struct RuntimeStateCommand {
     pub moon_stream_enabled: Option<bool>,
     /// Extended configuration and diagnostics. `None` means an older core.
     pub moon_streamer: Option<crate::state::MoonStreamerState>,
+    /// Latest addressed update in the current core process, including a failure reason.
+    /// Absent before its first addressed update. Installation is confirmed by the new core's version.
+    pub core_update: Option<CoreUpdateProgress>,
+}
+
+/// Current stage of an addressed core update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum CoreUpdatePhase {
+    Downloading,
+    Preparing,
+    Closing,
+    Failed,
+}
+
+/// Retained progress of the last addressed update in this core process.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CoreUpdateProgress {
+    pub request_uid: u64,
+    pub phase: CoreUpdatePhase,
+    /// Core-provided reason for `Failed`; empty for other stages.
+    pub error: String,
 }
 
 /// `TKernelLicenseStateCommand` (UI CmdId=22).
@@ -2168,3 +2191,5 @@ fn copy_blob_prefix<const N: usize>(dst: &mut [u8; N], blob: &[u8]) {
 mod tests;
 #[cfg(test)]
 mod core_management_tests;
+#[cfg(test)]
+mod core_update_tests;

@@ -17,7 +17,7 @@ fn moon_streamer_actions_apply_core_state_before_the_matching_completion() {
     {
         let mut d = EventDispatcher::new();
         d.queue_engine_action_response(kind.clone(), response(crate::commands::ui::moon_streamer_runtime_fixture()));
-        assert_eq!(d.snapshot().settings().runtime_state.unwrap().moon_streamer.unwrap().receiver.trades_per_second, 1234);
+        assert_eq!(d.snapshot().settings().runtime_state.as_ref().unwrap().moon_streamer.unwrap().receiver.trades_per_second, 1234);
         assert!(matches!(&d.take_queued_events()[..], [Event::Settings(crate::state::SettingsEvent::RuntimeStateUpdated),
             Event::EngineAction(event)] if event.kind == kind && event.request_uid == Some(42) && event.success));
     }
@@ -35,7 +35,7 @@ fn moon_streamer_failed_or_invalid_replies_preserve_confirmed_state_and_report_e
         let error = resp.error_msg.clone();
         let mut d = EventDispatcher::new();
         d.settings.apply(crate::commands::ui::UICommand::parse(&raw).unwrap());
-        let confirmed = d.settings.runtime_state;
+        let confirmed = d.settings.runtime_state.clone();
         d.queue_engine_action_response(EngineActionKind::RefreshMoonStreamer, resp);
         assert_eq!(d.settings.runtime_state, confirmed);
         let events = d.take_queued_events();

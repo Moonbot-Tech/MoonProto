@@ -113,7 +113,7 @@ pub(super) enum UiRuntimeCommand {
         is_release: bool,
     },
     LinuxUpdate { uid: u64, action: crate::LinuxUpdateAction, revision: i64 },
-    CoreUpdate { version_name: String, is_release: bool },
+    CoreUpdate { uid: u64, version_name: String, is_release: bool },
     DownloadSettingsSnapshot(std::path::PathBuf),
     ChangeKey(zeroize::Zeroizing<Vec<u8>>),
     SwitchDex(String),

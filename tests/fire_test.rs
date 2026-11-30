@@ -467,8 +467,8 @@ struct RuntimeStateProbe {
     moon_streamer_supported: bool,
 }
 
-impl From<moonproto::RuntimeStateCommand> for RuntimeStateProbe {
-    fn from(value: moonproto::RuntimeStateCommand) -> Self {
+impl From<&moonproto::RuntimeStateCommand> for RuntimeStateProbe {
+    fn from(value: &moonproto::RuntimeStateCommand) -> Self {
         Self {
             is_started: value.is_started,
             auto_detect_active: value.auto_detect_active,
@@ -1016,9 +1016,9 @@ impl Session {
             && initial.strats().strategies_running().is_some(),
             "FIRETEST {label}: initial snapshot must contain runtime, license, profit and strategy state");
         println!("OK: FIRETEST {label}: repeatable core startup snapshot completed before Ready");
-        assert!(initial.settings().runtime_state.unwrap().prepared_release_version.is_some(),
+        assert!(initial.settings().runtime_state.as_ref().unwrap().prepared_release_version.is_some(),
             "FIRETEST {label}: core must report prepared release availability (MoonBot 7.72 L6+)");
-        assert!(initial.settings().runtime_state.unwrap().moon_stream_enabled.is_some(),
+        assert!(initial.settings().runtime_state.as_ref().unwrap().moon_stream_enabled.is_some(),
             "FIRETEST {label}: core must report the Moon Streamer switch (MoonBot 7.73 N1+)");
         session
     }
@@ -1233,6 +1233,7 @@ impl Session {
         st.runtime_state = snapshot
             .settings()
             .runtime_state
+            .as_ref()
             .map(RuntimeStateProbe::from);
         st.kernel_license_state = snapshot
             .settings()
@@ -3342,6 +3343,7 @@ fn record_event(
                 st.runtime_state = dispatcher
                     .settings()
                     .runtime_state
+                    .as_ref()
                     .map(RuntimeStateProbe::from);
             }
             log_server_event(
@@ -5707,6 +5709,7 @@ impl MoonClientPathStats {
         self.runtime_state = snapshot
             .settings()
             .runtime_state
+            .as_ref()
             .map(RuntimeStateProbe::from);
         self.kernel_license_state = snapshot
             .settings()
@@ -8836,6 +8839,7 @@ fn ui_runtime_state(session: &Session) -> Option<RuntimeStateProbe> {
         .state_snapshot()
         .settings()
         .runtime_state
+        .as_ref()
         .map(RuntimeStateProbe::from)
 }
 
@@ -9059,7 +9063,7 @@ fn run_moon_stream_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
                     && ui_runtime_state(b).and_then(|s| s.moon_stream_enabled) == Some(!original)
             }), "FIRETEST Moon Streamer change/echo failed (broadcast={broadcast})");
         }
-        assert_eq!(retained.settings().runtime_state.unwrap().moon_stream_enabled, Some(original),
+        assert_eq!(retained.settings().runtime_state.as_ref().unwrap().moon_stream_enabled, Some(original),
             "a retained snapshot must not change after a Moon Streamer update");
     }));
     // Restore even when the mutation assertion failed.
@@ -9073,7 +9077,7 @@ fn run_moon_stream_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
 }
 
 fn moon_streamer_state(session: &Session) -> Option<moonproto::state::MoonStreamerState> {
-    session.state_snapshot().settings().runtime_state.and_then(|state| state.moon_streamer)
+    session.state_snapshot().settings().runtime_state.as_ref().and_then(|state| state.moon_streamer)
 }
 
 fn wait_streamer_action(cfg: &FireConfig, a: &mut Session, b: &mut Session, ticket: moonproto::EngineActionTicket) {
@@ -9097,7 +9101,7 @@ fn run_moon_streamer_settings_gate(cfg: &FireConfig, a: &mut Session, b: &mut Se
         return;
     }
     let retained = a.state_snapshot();
-    let retained_streamer = retained.settings().runtime_state.unwrap().moon_streamer;
+    let retained_streamer = retained.settings().runtime_state.as_ref().unwrap().moon_streamer;
     let mutation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use moonproto::state::MoonStreamerSource;
         let alternate = match original.source {
@@ -9153,7 +9157,7 @@ fn run_moon_streamer_settings_gate(cfg: &FireConfig, a: &mut Session, b: &mut Se
         wait_streamer_action(cfg, a, b, ticket);
         assert!(a.state_snapshot().settings().moon_streamer_subscribers.is_some(),
             "subscriber report must be retained before its completion event");
-        assert_eq!(retained.settings().runtime_state.unwrap().moon_streamer, retained_streamer);
+        assert_eq!(retained.settings().runtime_state.as_ref().unwrap().moon_streamer, retained_streamer);
     }));
     let ticket = a.client.moon_streamer().set_source(original.source).expect("restore Moon Streamer source");
     wait_streamer_action(cfg, a, b, ticket);
@@ -10437,6 +10441,64 @@ fn fire_test_moon_streamer_controls() {
         (original.source, original.last_custom_server, original.receive_enabled, original.distribution_enabled));
     println!("OK: FIRETEST Moon Streamer reconnect restored configuration; trading settings unchanged; no order commands sent");
     println!("FIRETEST Moon Streamer final: {restored:?}");
+}
+
+#[test]
+#[ignore = "dedicated MoonBot 7.73 N6 test core required; requests a missing beta build and leaves beta acceptance enabled"]
+fn fire_test_core_update_progress() {
+    let _live_test_lock = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    assert!(cfg.allow_mutation, "update failure probe requires a test core with mutation enabled");
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _err_emu = ErrEmuGuard::set(0);
+    let connect = || MoonClient::connect_blocking(
+        ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
+        ConnectConfig::new(InitConfig { subscribe_logs: false, ..Default::default() })
+            .with_connect_timeout(cfg.connect_timeout),
+        cfg.connect_timeout + Duration::from_secs(5),
+    ).expect("connect update observer");
+    let a = connect();
+    let b = connect();
+    let name = format!("MoonBot-FireTestMissing-{:016X}", rand::random::<u64>());
+    let uid = a.settings().request_core_update(&name, false).unwrap();
+    let read_progress = |client: &MoonClient| client.snapshot().and_then(|state|
+        state.settings().runtime_state.as_ref().and_then(|runtime| runtime.core_update.clone()));
+    let deadline = Instant::now() + cfg.connect_timeout;
+    let mut receipt = None;
+    loop {
+        for (requester, client) in [(true, &a), (false, &b)] {
+            for event in client.drain_events() {
+                match event {
+                    Event::Settings(SettingsEvent::CoreUpdateResult { reply_to, error, .. }) => {
+                        assert!(requester, "addressed receipt reached another terminal");
+                        assert_eq!(reply_to, Some(uid));
+                        assert!(error.contains("404"), "expected missing build, got {error}");
+                        receipt = Some(error);
+                    }
+                    Event::Settings(SettingsEvent::VersionUpdate { .. }) => panic!("targeted update became a terminal update"),
+                    Event::ParseFailed { .. } => panic!("update state failed to parse"),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(error) = &receipt {
+            let expected = moonproto::CoreUpdateProgress {
+                request_uid: uid, phase: moonproto::CoreUpdatePhase::Failed, error: error.clone(),
+            };
+            if read_progress(&a) == Some(expected.clone()) && read_progress(&b) == Some(expected) { break; }
+        }
+        assert!(Instant::now() < deadline, "missing receipt or retained phase for UID {uid}; A={:?} B={:?}",
+            read_progress(&a), read_progress(&b));
+        std::thread::sleep(PUMP_SLICE);
+    }
+    let late = connect();
+    assert_eq!(read_progress(&late), read_progress(&a), "new client must recover the current process's update state");
+    println!("OK: core update UID={uid}: addressed error, broadcast failure and late-client snapshot agree");
+    for client in [&a, &b, &late] {
+        client.disconnect().unwrap();
+        client.wait_finished().unwrap();
+    }
 }
 
 #[test]

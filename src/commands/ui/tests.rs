@@ -35,13 +35,13 @@ fn prepared_release_pushes_replace_retained_state_without_changing_old_snapshots
     let mut settings = crate::state::SettingsState::new();
     for version in [None, Some(0u32), Some(773), Some(774), Some(0), None] {
         let before = settings.clone();
-        let previous = before.runtime_state;
+        let previous = before.runtime_state.clone();
         let mut payload = header_bytes(CMD_RUNTIME_STATE, 92);
         payload.extend_from_slice(&[1, 1]);
         if let Some(version) = version { payload.extend_from_slice(&version.to_le_bytes()); }
         assert!(matches!(settings.apply(UICommand::parse(&payload).unwrap()),
             Some(crate::state::SettingsEvent::RuntimeStateUpdated)));
-        assert_eq!(settings.runtime_state.unwrap().prepared_release_version, version);
+        assert_eq!(settings.runtime_state.as_ref().unwrap().prepared_release_version, version);
         assert_eq!(before.runtime_state, previous);
     }
 }
@@ -174,14 +174,14 @@ fn moon_stream_runtime_pushes_preserve_old_snapshots() {
     let mut settings = crate::state::SettingsState::new();
     for enabled in [Some(false), Some(true), Some(false), None] {
         let before = settings.clone();
-        let previous = before.runtime_state;
+        let previous = before.runtime_state.clone();
         let mut payload = header_bytes(CMD_RUNTIME_STATE, 93);
         payload.extend_from_slice(&[1, 0]);
         payload.extend_from_slice(&774u32.to_le_bytes());
         if let Some(enabled) = enabled { payload.push(u8::from(enabled)); }
         assert!(matches!(settings.apply(UICommand::parse(&payload).unwrap()),
             Some(crate::state::SettingsEvent::RuntimeStateUpdated)));
-        let state = settings.runtime_state.unwrap();
+        let state = settings.runtime_state.as_ref().unwrap();
         assert_eq!(state.moon_stream_enabled, enabled);
         assert_eq!(state.prepared_release_version, Some(774));
         assert!(state.is_started && !state.auto_detect_active);
