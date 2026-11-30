@@ -999,7 +999,7 @@ mod progress_tests {
                 .filter(|item| item.cmd == Command::UI.to_byte() && item.data[0] == 49)
                 .collect();
             assert_eq!(logs.len(), 1);
-            assert_eq!(logs[0].data[11], u8::from(subscribe));
+            assert_eq!(&logs[0].data[11..], &[u8::from(subscribe), 1]);
         }
     }
 

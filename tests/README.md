@@ -67,6 +67,11 @@ application examples: some are intentionally low-level protocol guards.
 
 ## Runtime / Protocol Unit Tests
 
+Server-log regressions exercise all three levels through AES-GCM, with and
+without compression, both standalone and grouped delivery, replay suppression,
+plaintext rejection, and truncated payloads. Subscription tests verify severity
+negotiation at Init and after reconnect. FireTest prints each received log's level.
+
 `fire_test_core_update_progress` targets a dedicated MoonBot 7.73 N6 test core.
 It requests a randomly named missing beta build, checks that only the requester
 receives its correlated error, both clients retain the failure, and a late

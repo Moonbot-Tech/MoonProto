@@ -136,6 +136,14 @@ impl WatcherFillsEvent {
     }
 }
 
+/// Importance assigned by the core to a server log line.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum LogSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
 /// Server-side log line mirrored by MoonProto.
 ///
 /// The transport stores protocol-native time plus UTF-8 text, but terminal code
@@ -145,11 +153,12 @@ impl WatcherFillsEvent {
 pub struct ServerLogEvent {
     time: f64,
     pub msg: String,
+    pub severity: LogSeverity,
 }
 
 impl ServerLogEvent {
-    pub(crate) fn new(time: f64, msg: String) -> Self {
-        Self { time, msg }
+    pub(crate) fn new(time: f64, msg: String, severity: LogSeverity) -> Self {
+        Self { time, msg, severity }
     }
 
     #[inline]

@@ -155,9 +155,9 @@ pub(crate) fn build_mm_orders_subscribe(uid: u64, subscribe: bool) -> Vec<u8> {
 
 /// CmdId=49 `TLogSubscribeCommand`.
 pub(crate) fn build_logs_subscribe(uid: u64, subscribe: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12);
+    let mut out = Vec::with_capacity(13);
     write_header(&mut out, 49, uid);
-    out.push(u8::from(subscribe));
+    out.extend_from_slice(&[u8::from(subscribe), 1]);
     out
 }
 

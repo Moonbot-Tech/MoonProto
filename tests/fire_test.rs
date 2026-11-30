@@ -3736,7 +3736,8 @@ fn record_event(
                 &st,
                 event_no,
                 format!(
-                    "LogMsg time_ms={} msg={}",
+                    "LogMsg severity={:?} time_ms={} msg={}",
+                    log.severity,
                     log.time().unix_millis(),
                     short_text(&log.msg, 220)
                 ),

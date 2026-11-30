@@ -1,6 +1,6 @@
 //! Active `MPC_UI` and `MPC_LogMsg` dispatch.
 
-use super::{Event, EventDispatcher, ServerLogEvent};
+use super::{Event, EventDispatcher, LogSeverity, ServerLogEvent};
 use crate::commands::registry::decode_utf8_delphi;
 use crate::commands::ui::UICommand;
 use crate::protocol::Command;
@@ -66,13 +66,18 @@ impl EventDispatcher {
         }
     }
 
-    pub(super) fn client_new_data_log_msg(&mut self, payload: &[u8], out: &mut Vec<Event>) {
+    pub(super) fn client_new_data_log_msg(&mut self, cmd: Command, payload: &[u8], out: &mut Vec<Event>) {
         if payload.len() < 8 {
-            Self::push_parse_failed(out, Command::LogMsg, payload);
+            Self::push_parse_failed(out, cmd, payload);
             return;
         }
         let time = f64::from_le_bytes(payload[0..8].try_into().unwrap());
         let msg = decode_utf8_delphi(&payload[8..]);
-        out.push(Event::ServerLog(ServerLogEvent::new(time, msg)));
+        let severity = match cmd {
+            Command::LogWarning => LogSeverity::Warning,
+            Command::LogError => LogSeverity::Error,
+            _ => LogSeverity::Info,
+        };
+        out.push(Event::ServerLog(ServerLogEvent::new(time, msg, severity)));
     }
 }

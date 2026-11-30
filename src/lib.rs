@@ -224,7 +224,7 @@ pub use commands::trade::{MoveAllBuysParams, MoveAllSellsParams};
 pub use commands::ui::{EmuPencilPoint, EmuTradePoint};
 pub use events::{
     ArbEvent, CandleTimeframeStateEvent, ClosedSellOrderReportEvent, DetectEvent, DetectWatcherRow,
-    EngineActionEvent, EngineActionKind, Event, MoonStateSnapshot, ServerLogEvent,
+    EngineActionEvent, EngineActionKind, Event, LogSeverity, MoonStateSnapshot, ServerLogEvent,
     WatcherFillEvent, WatcherFillsEvent,
 };
 pub use key_import::{

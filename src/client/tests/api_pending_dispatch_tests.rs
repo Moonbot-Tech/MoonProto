@@ -372,6 +372,59 @@ fn encrypted_update_results_preserve_replay_filter_and_legacy_event() {
 }
 
 #[test]
+fn encrypted_log_severity_survives_compression_grouping_and_replay_filter() {
+    use crate::events::{Event, LogSeverity};
+    for (cmd, severity) in [(Command::LogMsg, LogSeverity::Info),
+        (Command::LogWarning, LogSeverity::Warning), (Command::LogError, LogSeverity::Error)] {
+        for compressed in [false, true] {
+            for grouped in [false, true] {
+                let mut client = Client::new(dummy_cfg());
+                client.authorized = true;
+                client.auth_status = AuthStatus::AuthDone;
+                client.set_domain_ready(true);
+                let key = install_server_decode_session(&mut client, 42);
+                let message = "ERROR and WARNING in text do not select the level. ".repeat(32);
+                let mut payload = 45678.5f64.to_le_bytes().to_vec();
+                payload.extend_from_slice(message.as_bytes());
+                let body = if compressed { crate::compression::mp_compress(&payload).unwrap() } else { payload };
+                let flags = if compressed { COMPRESSED_FLAG } else { 0 };
+                let raw_cmd = cmd.to_byte() | flags;
+                assert!(Client::decode_command_payload_shared(&mut client.recv.data_read_state, raw_cmd, &body).is_none());
+                assert!(Client::decode_command_payload_owned(&mut client.recv.data_read_state, raw_cmd, body.clone()).is_none());
+                let mut plain = vec![0, 0];
+                plain.extend_from_slice(&1u64.to_le_bytes());
+                plain.extend_from_slice(&[raw_cmd, 0]);
+                plain.extend_from_slice(&body);
+                let wire = crypto::encrypt_with_cipher(&crypto::cipher_from_key(&key), &plain, &[]);
+                let outer = Command::Crypted.to_byte() | flags;
+                let mut dispatcher = EventDispatcher::new();
+                let mut mode = RunMode::new(&mut dispatcher);
+                if grouped {
+                    let mut group = Vec::new();
+                    for _ in 0..2 {
+                        group.push(outer);
+                        group.extend_from_slice(&(wire.len() as u16).to_le_bytes());
+                        group.extend_from_slice(&wire);
+                    }
+                    let packet = pack_server_packet(&client.cfg.mac_key, Command::Grouped, &group);
+                    assert!((ProtocolCore { client: &mut client }).process_datagram(&packet, packet.len() as u64, &mut mode));
+                } else {
+                    for _ in 0..2 {
+                        ProtocolCore { client: &mut client }.dispatch_command_owned(
+                            outer, wire.clone(), 0, 100, false, None, &mut mode);
+                    }
+                }
+                let events = mode.dispatcher.take_queued_events();
+                let [Event::ServerLog(log)] = events.as_slice() else { panic!("expected one log: {events:?}") };
+                assert_eq!(log.severity, severity);
+                assert_eq!(log.msg, message);
+                assert_eq!(log.time_delphi().as_days(), 45678.5);
+            }
+        }
+    }
+}
+
+#[test]
 fn base_check_without_server_update_uses_one_sendandwait_attempt() {
     let mut client = Client::new(dummy_cfg());
     let mut dispatcher = EventDispatcher::new();

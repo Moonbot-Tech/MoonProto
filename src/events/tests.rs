@@ -1306,18 +1306,22 @@ fn dispatcher_unknown_raw_command_preserves_header_ordinal() {
 }
 
 #[test]
-fn dispatcher_logmsg_parses_time_and_msg() {
+fn dispatcher_logmsg_parses_time_msg_and_severity() {
     let mut d = EventDispatcher::new();
     let mut payload = 45678.5f64.to_le_bytes().to_vec();
     payload.extend_from_slice(b"server log message");
-    let events = d.dispatch(Command::LogMsg, &payload, 1000);
-    assert_eq!(events.len(), 1);
-    match &events[0] {
-        Event::ServerLog(log) => {
-            assert_eq!(log.time_delphi().as_days(), 45678.5);
-            assert_eq!(log.msg, "server log message");
-        }
-        other => panic!("expected ServerLog, got {:?}", other),
+    for (cmd, severity) in [
+        (Command::LogMsg, LogSeverity::Info),
+        (Command::LogWarning, LogSeverity::Warning),
+        (Command::LogError, LogSeverity::Error),
+    ] {
+        let events = d.dispatch(cmd, &payload, 1000);
+        let [Event::ServerLog(log)] = events.as_slice() else {
+            panic!("expected one ServerLog, got {events:?}");
+        };
+        assert_eq!(log.time_delphi().as_days(), 45678.5);
+        assert_eq!(log.msg, "server log message");
+        assert_eq!(log.severity, severity);
     }
 }
 
@@ -1331,6 +1335,17 @@ fn dispatcher_logmsg_invalid_utf8_uses_delphi_question_mark_fallback() {
     match &events[0] {
         Event::ServerLog(log) => assert_eq!(log.msg, "L?g"),
         other => panic!("expected ServerLog, got {:?}", other),
+    }
+}
+
+#[test]
+fn incomplete_log_payload_reports_its_actual_severity_command() {
+    let mut d = EventDispatcher::new();
+    for cmd in [Command::LogMsg, Command::LogWarning, Command::LogError] {
+        for len in 0..8 {
+            assert!(matches!(d.dispatch(cmd, &[0; 8][..len], 1000).as_slice(),
+                [Event::ParseFailed { cmd: actual, .. }] if *actual == cmd));
+        }
     }
 }
 

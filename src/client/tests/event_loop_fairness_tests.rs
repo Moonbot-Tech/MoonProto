@@ -689,6 +689,9 @@ fn s1_drops_plaintext_sensitive_commands_but_delivers_non_sensitive() {
         Command::UI,
         Command::Strat,
         Command::Balance,
+        Command::LogMsg,
+        Command::LogWarning,
+        Command::LogError,
     ] {
         ProtocolCore {
             client: &mut client,

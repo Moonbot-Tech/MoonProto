@@ -270,6 +270,8 @@ impl Client {
                 | Command::UI
                 | Command::Balance
                 | Command::LogMsg
+                | Command::LogWarning
+                | Command::LogError
                 | Command::NeedHelloAgain
                 | Command::SessionClose
         )

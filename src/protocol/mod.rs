@@ -64,6 +64,8 @@ impl Command {
     pub const WideReplace: Self = Self(40);
     pub const WideReplaceAck: Self = Self(41);
     pub const WideReplyTo: Self = Self(42);
+    pub const LogWarning: Self = Self(43);
+    pub const LogError: Self = Self(44);
 
     pub(crate) const fn is_wide(self) -> bool { self.0 >= 38 && self.0 <= 42 }
 
@@ -78,7 +80,7 @@ impl Command {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::WideReplyTo.0
+        self.0 <= Self::LogError.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -111,6 +113,8 @@ impl Command {
             Self::ProbeMTU => "ProbeMTU",
             Self::ProbeMTUAck => "ProbeMTUAck",
             Self::LogMsg => "LogMsg",
+            Self::LogWarning => "LogWarning",
+            Self::LogError => "LogError",
             Self::Order => "Order",
             Self::UI => "UI",
             Self::Strat => "Strat",

@@ -915,7 +915,7 @@ mod tests {
         let (_, high, _) = client.take_send_queues_for_test();
         assert_eq!(high.len(), 1);
         assert_eq!(high[0].data[0], 49);
-        assert_eq!(high[0].data[11], 0);
+        assert_eq!(&high[0].data[11..], &[0, 1]);
         assert!(high[0].encrypted);
         assert_eq!(high[0].u_key.kind, crate::commands::registry::UK_LOG_SUBSCRIPTION);
         assert_eq!(high[0].u_key.uid, 1);
@@ -934,7 +934,7 @@ mod tests {
                 .filter(|item| item.cmd == Command::UI.to_byte() && item.data[0] == 49)
                 .collect();
             assert_eq!(logs.len(), 1);
-            assert_eq!(logs[0].data[11], u8::from(subscribe));
+            assert_eq!(&logs[0].data[11..], &[u8::from(subscribe), 1]);
             let subscriptions = client.subscriptions.subscription_registry.lock().active_subscriptions();
             assert_eq!(subscriptions.server_logs, subscribe);
         }

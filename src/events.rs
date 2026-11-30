@@ -73,8 +73,8 @@ pub use snapshot::MoonStateSnapshot;
 pub(crate) use types::StrategySnapshotReply;
 pub use types::{
     ArbEvent, CandleTimeframeStateEvent, ClosedSellOrderReportEvent, DetectEvent, DetectWatcherRow,
-    EngineActionEvent, EngineActionKind, Event, LiveCandleEvent, ServerLogEvent, WatcherFillEvent,
-    WatcherFillsEvent,
+    EngineActionEvent, EngineActionKind, Event, LiveCandleEvent, LogSeverity, ServerLogEvent,
+    WatcherFillEvent, WatcherFillsEvent,
 };
 
 fn copy_max_leverage_from_markets_list(info: &ServerInfo) -> bool {
@@ -933,7 +933,9 @@ impl EventDispatcher {
             Command::API => {
                 self.client_new_data_api(payload, now_ms, history_now_time_days, active_ctx, out, parsed_api)
             }
-            Command::LogMsg => self.client_new_data_log_msg(payload, out),
+            Command::LogMsg | Command::LogWarning | Command::LogError => {
+                self.client_new_data_log_msg(cmd, payload, out)
+            }
             #[cfg(any(test, feature = "diagnostics"))]
             _ => out.push(Event::Raw {
                 cmd,

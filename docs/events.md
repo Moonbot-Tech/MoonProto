@@ -298,8 +298,22 @@ server `market_index` blocks.
 HyperDex user address (`event.user_hex()` for display/logging), decoded fill
 rows, and `MoonTime` helpers.
 
-`ServerLogEvent` contains the server log text and typed time helpers. Use
-`log.time()` / `log.unix_millis()` for UI timestamps.
+`ServerLogEvent` contains the server log text, severity, and typed time helpers.
+Filter on `log.severity` (`LogSeverity::Info`, `Warning`, or `Error`).
+MoonBot 7.73 N6 assigns the level at the event source: failures are `Error`,
+recovery or degraded operation is `Warning`, and unmarked lines are `Info`.
+The SDK requests levels automatically with the existing log subscription;
+it does not classify messages by words in their text.
+The SDK treats log lines from cores without severity support as `Info`.
+Use `log.time()` / `log.unix_millis()` for UI timestamps.
+
+```rust
+if let Event::ServerLog(log) = event {
+    if matches!(log.severity, moonproto::LogSeverity::Warning | moonproto::LogSeverity::Error) {
+        println!("{:?}: {}", log.severity, log.msg);
+    }
+}
+```
 
 Server logs are enabled by default. To opt out when connecting, set
 `InitConfig { subscribe_logs: false, ..InitConfig::default() }`. To change
