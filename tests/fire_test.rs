@@ -4624,7 +4624,8 @@ fn news_health_accepts_empty_received_history_but_requires_delivery_and_tags() {
 }
 
 fn kernel_health_is_complete(health: KernelHealth) -> bool {
-    health.process_cpu_percent <= 100
+    health.extreme_memory_mode.is_some()
+        && health.process_cpu_percent <= 100
         && health.system_cpu_percent <= 100
         && health.used_memory_mb.is_some()
         && health.free_physical_memory_mb.is_some()
@@ -4642,6 +4643,8 @@ fn kernel_health_gate_accepts_received_zero_rtt_but_requires_ping() {
     };
     assert!(!kernel_health_is_complete(health));
     health.core_round_trip_ms = Some(0);
+    assert!(!kernel_health_is_complete(health));
+    health.extreme_memory_mode = Some(false);
     assert!(kernel_health_is_complete(health));
 }
 

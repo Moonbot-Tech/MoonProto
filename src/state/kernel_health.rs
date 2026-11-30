@@ -5,6 +5,10 @@
 /// afterwards the last reported values remain available between memory samples.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KernelHealth {
+    /// Whether the core reports extreme RAM savings mode, with a restricted
+    /// market catalogue and shorter histories. Refreshed on every Ping.
+    /// `None` until the first Ping of a new session.
+    pub extreme_memory_mode: Option<bool>,
     /// MoonBot process CPU usage as a percentage of the whole machine.
     pub process_cpu_percent: u8,
     /// Total CPU usage of the machine running MoonBot.

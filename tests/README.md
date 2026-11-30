@@ -13,6 +13,9 @@ application examples: some are intentionally low-level protocol guards.
 - `fire_test.rs` is the live health/stress gate. It also uses the public
   `MoonClient` path, but it enables diagnostics and destructive scenarios to
   prove protocol recovery, retained state, and CPU gates. It is not a sample app.
+  Health checks require a received extreme RAM savings indicator. Packet tests
+  cover both mode values with and without memory telemetry, unchanged ACK
+  positions, snapshot/event delivery, client isolation and hard-session reset.
   Both profiles require a startup report-profit event and retained profit state
   on the public `MoonClient` path; the full profile also requires them on both
   primary clients before mutation tests. Zero profit counters and a received

@@ -218,6 +218,49 @@ fn ping_health_distinguishes_missing_ping_from_zero_rtt() {
     }
 }
 
+#[test]
+fn ping_extreme_memory_mode_reaches_snapshot_and_resets_on_hard_session() {
+    let mut client = Client::new(dummy_cfg_for_server("127.0.0.1:3000".parse().unwrap()));
+    let other = Client::new(dummy_cfg_for_server("127.0.0.1:3001".parse().unwrap()));
+    let mut dispatcher = EventDispatcher::new();
+    client.server_token = 1;
+    assert_eq!(client.kernel_health().extreme_memory_mode, None);
+    for flags in [2, 3, 1, 0, 2] {
+        let mut payload = service_ping_payload(0, 1200, 0, 0, 255);
+        payload[56] = flags;
+        if flags & control::PING_FLAG_MEMORY_INFO != 0 {
+            payload.extend_from_slice(&[42, 0, 43, 0, 4]);
+        }
+        let response = client.apply_ping_and_build_response(&payload, 45_000.0, 45_000.0, 0, 0).unwrap();
+        assert_eq!(response[56] & control::PING_FLAG_EXTREME_MEMORY_MODE, 0);
+        let mut out = Vec::new();
+        dispatcher.dispatch_into_active_actions(
+            Command::Ping, &payload, 0, &mut out,
+            &crate::events::ActiveDispatchContext::from_client(&client), &mut Vec::new(),
+        );
+        let expected = Some(flags & control::PING_FLAG_EXTREME_MEMORY_MODE != 0);
+        assert_eq!(dispatcher.snapshot().kernel_health().extreme_memory_mode, expected);
+        assert_eq!(other.kernel_health().extreme_memory_mode, None);
+        if flags == 1 {
+            assert!(out.iter().any(|event| matches!(event,
+                Event::KernelHealth(health) if health.extreme_memory_mode == Some(false))));
+        }
+    }
+    let retained = dispatcher.snapshot();
+    client.need_connect = true;
+    ProtocolCore { client: &mut client }.check_hello_send(100);
+    assert_eq!(client.kernel_health().extreme_memory_mode, None);
+    let mut out = Vec::new();
+    dispatcher.dispatch_into_active_actions(
+        Command::WhoAreYou, &[], 100, &mut out,
+        &crate::events::ActiveDispatchContext::from_client(&client), &mut Vec::new(),
+    );
+    assert_eq!(dispatcher.snapshot().kernel_health().extreme_memory_mode, None);
+    assert_eq!(retained.kernel_health().extreme_memory_mode, Some(true));
+    assert!(out.iter().any(|event| matches!(event,
+        Event::KernelHealth(health) if health.extreme_memory_mode.is_none())));
+}
+
 fn encrypted_server_hello(
     master_key: &MoonKey,
     cmd: Command,
@@ -874,6 +917,7 @@ fn reader_handles_ping_response_without_main_loop_tick() {
     assert_eq!(
         client.kernel_health(),
         crate::state::KernelHealth {
+            extreme_memory_mode: Some(false),
             process_cpu_percent: 0,
             system_cpu_percent: 0,
             used_memory_mb: None,

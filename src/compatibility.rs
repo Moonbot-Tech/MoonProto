@@ -24,6 +24,7 @@ pub const fn core_compatibility() -> CoreCompatibility {
         comment: "7.73 N6 adds history().request_server_chart() for manual downloads from ChartServer. \
                   N6 also correlates addressed core-update replies and retained download/preparation/closing/failure progress by request UID. \
                   N6 reports Info, Warning and Error severity on server log events through the existing log subscription. \
+                  N6 also reports extreme RAM savings mode in kernel health. \
                   Ordinary chart loading still reads the core's retained archive. \
                   7.73 N5 is required for full candle snapshots, market chart archives and order-line snapshots through Wide transfers. \
                   New fragments of the requested response extend its wait; local parsing and history application do not restart the download. \

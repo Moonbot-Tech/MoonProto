@@ -1714,6 +1714,7 @@ fn hard_primary_hello_starts_new_session_window_and_clears_old_session_state() {
 #[test]
 fn soft_reconnect_waiting_hello_still_retries_hello_again() {
     let mut client = dummy_client();
+    client.kernel_health.extreme_memory_mode = Some(true);
     install_session_key(&mut client);
     client.server_token = 0x1234;
     client.soft_reconnect = true;
@@ -1724,6 +1725,7 @@ fn soft_reconnect_waiting_hello_still_retries_hello_again() {
         client: &mut client,
     }
     .check_hello_send(100);
+    assert_eq!(client.kernel_health().extreme_memory_mode, Some(true));
     assert_eq!(client.last_sent_hello, 100);
     assert!(client.waiting_hello);
     assert_eq!(client.client_token, token_before + 1);

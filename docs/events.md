@@ -220,6 +220,15 @@ form a lower-rate profile; their `Option` fields are `None` until that profile
 first arrives and then keep the last reported values in
 `snapshot.kernel_health()`.
 
+`extreme_memory_mode` reports whether the core runs with extreme RAM savings.
+It is `None` until the first Ping of a new session, then `Some(true)` or
+`Some(false)`, refreshed on every Ping and included in `Event::KernelHealth`.
+The mode restricts the core's market catalogue, shortens retained histories,
+and disables some market-data features. Applications can use it to explain
+these limits and the core's recommendation to use this mode for passive data
+collection rather than terminal trading. It is independent of the SDK's
+`Compact` runtime profile.
+
 `core_round_trip_ms` is `None` until a Ping with a valid nonnegative RTT arrives.
 `Some(0)` means a zero was received: it can be a fast round trip rounded to
 milliseconds or the core's initial value before its first measurement. The wire

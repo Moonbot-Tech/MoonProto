@@ -12,6 +12,7 @@ const _: [(); 57] = [(); PING_SIZE];
 pub(crate) const PING_MEMORY_INFO_SIZE: usize = std::mem::size_of::<WirePingMemoryInfo>();
 const _: [(); 5] = [(); PING_MEMORY_INFO_SIZE];
 pub(crate) const PING_FLAG_MEMORY_INFO: u8 = 1;
+pub(crate) const PING_FLAG_EXTREME_MEMORY_MODE: u8 = 2;
 pub(crate) const SIZE_TEST_SIZE: usize = std::mem::size_of::<WireSizeTestData>();
 const _: [(); 6] = [(); SIZE_TEST_SIZE];
 pub(crate) const PROBE_MTU_SIZE: usize = std::mem::size_of::<WireProbeMtu>();
@@ -72,6 +73,7 @@ pub(crate) struct PingFrame {
     pub ack_session: u32,
     pub moment_cpu_percent: u8,
     pub total_cpu_percent: u8,
+    pub extreme_memory_mode: bool,
     pub memory: Option<PingMemoryInfo>,
     pub ack_words_offset: usize,
 }
@@ -113,6 +115,7 @@ impl PingFrame {
             ack_session: wire.ack_session.get(),
             moment_cpu_percent: wire.moment_cpu,
             total_cpu_percent: wire.total_cpu,
+            extreme_memory_mode: wire.flags & PING_FLAG_EXTREME_MEMORY_MODE != 0,
             memory,
             ack_words_offset,
         })
@@ -303,8 +306,8 @@ mod tests {
     }
 
     #[test]
-    fn ping_memory_profile_precedes_ack_words() {
-        let wire = WirePing {
+    fn ping_flags_preserve_memory_and_ack_layout() {
+        let mut wire = WirePing {
             time: LeF64::new(1.0),
             initial_time: LeF64::new(2.0),
             trip_delay: LeI32::new(3),
@@ -326,28 +329,25 @@ mod tests {
             cores: 24,
         };
         let ack_word = 0x8877_6655_4433_2211u64;
-        let mut payload = wire.as_bytes().to_vec();
-        payload.extend_from_slice(memory.as_bytes());
-        payload.extend_from_slice(&ack_word.to_le_bytes());
+        for flags in 0..=3 {
+            wire.flags = flags;
+            let mut payload = wire.as_bytes().to_vec();
+            let has_memory = flags & PING_FLAG_MEMORY_INFO != 0;
+            if has_memory {
+                payload.extend_from_slice(memory.as_bytes());
+            }
+            payload.extend_from_slice(&ack_word.to_le_bytes());
 
-        let ping = PingFrame::read(&payload).expect("valid v4 Ping");
-        assert_eq!(ping.ack_words_offset, PING_SIZE + PING_MEMORY_INFO_SIZE);
-        assert_eq!(
-            ping.memory,
-            Some(PingMemoryInfo {
+            let ping = PingFrame::read(&payload).expect("valid v4 Ping");
+            assert_eq!(ping.extreme_memory_mode, flags & PING_FLAG_EXTREME_MEMORY_MODE != 0);
+            assert_eq!(ping.ack_words_offset, PING_SIZE + usize::from(has_memory) * PING_MEMORY_INFO_SIZE);
+            assert_eq!(ping.memory, has_memory.then_some(PingMemoryInfo {
                 used_memory_mb: 1234,
                 free_physical_memory_mb: 5678,
                 cores: 24,
-            })
-        );
-        assert_eq!(
-            u64::from_le_bytes(
-                payload[ping.ack_words_offset..ping.ack_words_offset + 8]
-                    .try_into()
-                    .unwrap()
-            ),
-            ack_word
-        );
+            }));
+            assert_eq!(&payload[ping.ack_words_offset..], &ack_word.to_le_bytes());
+        }
     }
 
     #[test]
@@ -366,7 +366,7 @@ mod tests {
             ack_session: LeU32::new(10),
             moment_cpu: 90,
             total_cpu: 91,
-            flags: 0,
+            flags: PING_FLAG_EXTREME_MEMORY_MODE,
         };
         let ping = PingFrame::read(wire.as_bytes()).unwrap();
         let response = ping.response_bytes(
@@ -388,6 +388,7 @@ mod tests {
 
         assert_eq!(response.len(), PING_SIZE + PING_MEMORY_INFO_SIZE);
         let echoed = PingFrame::read(&response).unwrap();
+        assert!(!echoed.extreme_memory_mode, "the client's echo must not claim the core's mode");
         assert_eq!(echoed.moment_cpu_percent, 17);
         assert_eq!(echoed.total_cpu_percent, 23);
         assert_eq!(echoed.memory.unwrap().cores, 16);

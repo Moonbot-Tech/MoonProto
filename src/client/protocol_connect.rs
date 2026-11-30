@@ -21,6 +21,7 @@ impl ProtocolCore<'_> {
     fn begin_primary_hello(&mut self, cur_tm: i64) {
         let state = self.next_primary_hello_state();
         self.client.soft_reconnect = false;
+        self.client.kernel_health.extreme_memory_mode = None;
         self.client.full_reset();
         self.client.clear_outbound_session_data();
         self.client.server_token = 0;

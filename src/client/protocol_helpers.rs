@@ -80,6 +80,7 @@ impl Client {
         self.metrics.protocol_metrics.record_pmtu(ping.pmtu);
         self.overheat = ping.overheat;
         self.rs = rs;
+        self.kernel_health.extreme_memory_mode = Some(ping.extreme_memory_mode);
         self.kernel_health.process_cpu_percent = ping.moment_cpu_percent;
         self.kernel_health.system_cpu_percent = ping.total_cpu_percent;
         self.kernel_health.core_round_trip_ms = u32::try_from(ping.trip_delay).ok();

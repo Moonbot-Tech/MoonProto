@@ -183,7 +183,9 @@ impl EventDispatcher {
                 .unwrap_or(BaseCurrency::UNKNOWN),
             ctx.exchange_code,
         );
-        if cmd == Command::Ping && self.kernel_health != ctx.kernel_health {
+        if (cmd == Command::Ping || ctx.server_token != self.last_known_server_token)
+            && self.kernel_health != ctx.kernel_health
+        {
             self.kernel_health = ctx.kernel_health;
             out.push(Event::KernelHealth(ctx.kernel_health));
         }
