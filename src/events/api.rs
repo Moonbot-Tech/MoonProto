@@ -230,6 +230,10 @@ impl EventDispatcher {
         if !resp.success {
             return false;
         }
+        // Compact expansion is not an exchange listing and needs no preceding notification.
+        if self.kernel_health.extreme_memory_mode == Some(true) && self.markets.market_count() != 0 {
+            self.markets.markets_list_refresh_needed = true;
+        }
         let Some(ev) = self
             .markets
             .apply_markets_list_payload(&resp.data, resp.ver)

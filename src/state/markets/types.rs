@@ -292,7 +292,8 @@ pub enum MarketsEvent {
     /// A full market-list refresh was applied.
     /// Variant name is historical; repeated calls merge with current tags.
     MarketsListReplaced { count: usize, corr_count: usize },
-    /// A listing refresh inserted new markets into the local market universe.
+    /// A catalogue refresh inserted new markets into the local market universe.
+    /// Includes Compact whitelist expansion; this is not an exchange listing signal.
     ///
     /// Emitted only after the refreshed market list has actually added markets.
     /// The transport notification that triggered the refresh is internal; UI

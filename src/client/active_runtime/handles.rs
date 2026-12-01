@@ -780,12 +780,25 @@ impl MoonStreams<'_> {
     }
 }
 
-/// Manual market statistics refresh handle.
+/// Manual market refresh and Compact catalogue expansion.
 pub struct MoonMarkets<'a> {
     pub(super) client: &'a MoonClient,
 }
 
 impl MoonMarkets<'_> {
+    /// Add markets from checked strategy whitelists on a running Compact core.
+    ///
+    /// Save the strategies and wait for their confirmation before calling this method.
+    /// Completion reports `EngineActionEvent::added_markets`; the SDK then refreshes
+    /// its catalogue automatically. Observe `MarketsEvent::MarketsListReplaced` for that
+    /// refresh. Existing markets and active orders remain in place. Requires MoonBot 7.73 N8.
+    pub fn expand_compact(&self) -> Result<EngineActionTicket, MoonClientError> {
+        self.client.queue_engine_action(
+            crate::events::EngineActionKind::ExpandCompactMarkets,
+            crate::commands::engine_request::expand_compact_markets(),
+        )
+    }
+
     /// Request core-calculated volumes and deltas for every market, without subscribing to trades.
     ///
     /// Returns after queueing the request. Completion emits `MarketsEvent::StatsUpdated`

@@ -126,6 +126,8 @@ impl EngineMethod {
     pub const RequestServerChart: Self = Self(39);
     /// Save extreme RAM savings mode and restart the Linux core when changed.
     pub const SetExtremeMemoryMode: Self = Self(40);
+    /// Add markets from checked strategy whitelists to a running Compact core.
+    pub const ExpandCompactMarkets: Self = Self(41);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -139,7 +141,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::SetExtremeMemoryMode.0
+        self.0 <= Self::ExpandCompactMarkets.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -185,6 +187,7 @@ impl EngineMethod {
             Self::MoonStreamSettings => "MoonStreamSettings",
             Self::RequestServerChart => "RequestServerChart",
             Self::SetExtremeMemoryMode => "SetExtremeMemoryMode",
+            Self::ExpandCompactMarkets => "ExpandCompactMarkets",
             _ => "Unknown",
         }
     }

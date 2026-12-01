@@ -566,6 +566,7 @@ struct SessionStats {
     strategy_runtime_events: u64,
     strategies_running: Option<bool>,
     market_events: u64,
+    market_list_events: u64,
     trades_apply: u64,
     target_trade_packets: u64,
     orderbook_apply: u64,
@@ -660,6 +661,7 @@ impl Clone for SessionStats {
             strategy_runtime_events: self.strategy_runtime_events,
             strategies_running: self.strategies_running,
             market_events: self.market_events,
+            market_list_events: self.market_list_events,
             trades_apply: self.trades_apply,
             target_trade_packets: self.target_trade_packets,
             orderbook_apply: self.orderbook_apply,
@@ -3275,6 +3277,7 @@ fn record_event(
         }
         Event::Markets(ev) => {
             st.market_events += 1;
+            if matches!(ev, moonproto::state::MarketsEvent::MarketsListReplaced { .. }) { st.market_list_events += 1; }
             if let Some(dispatcher) = dispatcher {
                 sync_market_probe_from_dispatcher(&mut st, event_no, dispatcher, true);
             }
@@ -10480,6 +10483,73 @@ fn fire_test_extreme_memory_mode() {
     }
     assert!(!b.engine_action_events.iter().any(|event| ticket.matches(event)));
     println!("FIRETEST_EXTREME_MEMORY_MODE_PASS: current mode {original} acknowledged; no mode change requested");
+}
+
+#[test]
+#[ignore = "live Compact MoonBot 7.73 N8 required; adds whitelist markets and removes its inert strategy fixture"]
+fn fire_test_expand_compact_markets() {
+    let _lock = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    assert!(cfg.allow_mutation);
+    let keys = parse_key_info(&cfg.key_b64).unwrap().keys;
+    let _err_emu = ErrEmuGuard::set(0);
+    let mut a = Session::connect("Compact-A", &cfg, keys, None);
+    let mut b = Session::connect("Compact-B", &cfg, keys, None);
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "Compact Ping", |a, b|
+        [a, b].into_iter().all(|s| s.state_snapshot().kernel_health().extreme_memory_mode == Some(true))),
+        "This test requires a running Compact core");
+    let before = a.state_snapshot();
+    let requested: Vec<_> = ["ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT", "DOGEUSDT", "LINKUSDT",
+        "LTCUSDT", "AVAXUSDT", "BCHUSDT", "DOTUSDT", "BNBUSDT", "TRXUSDT"]
+        .into_iter().filter(|name| before.markets().get(name).is_none()).take(2).collect();
+    assert!(!requested.is_empty(), "Need an unloaded test market");
+    let whitelist = requested.iter().map(|name| name.trim_end_matches("USDT")).collect::<Vec<_>>().join(",");
+    let id = 0x4649_5245_434f_4d50;
+    assert!(a.strategy_snapshot(id).is_none(), "Compact fixture ID already exists");
+    let mut fixture = firetest_strategy(&cfg);
+    fixture.strategy_id = id;
+    fixture.checked = true;
+    fixture.fields.insert("StrategyName", FieldValue::String("FireTest Compact whitelist".into()));
+    fixture.fields.insert("AcceptCommands", FieldValue::Bool(false));
+    fixture.fields.insert("AutoBuy", FieldValue::Bool(false));
+    fixture.fields.insert("EmulatorMode", FieldValue::Bool(true));
+    fixture.fields.insert("CoinsWhiteList", FieldValue::String(whitelist.clone()));
+    let mut rows = before.strategy_snapshot_vec();
+    rows.push(fixture);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        a.sync_local_strategies(&rows);
+        assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "Compact whitelist confirmation", |a, b|
+            [a, b].into_iter().all(|s| s.strategy_snapshot(id).is_some_and(|s| s.checked
+                && s.fields.get_string("CoinsWhiteList") == Some(whitelist.as_str())))));
+        for attempt in 0..2 {
+            let lists = a.snapshot().market_list_events;
+            let ticket = a.client.markets().expand_compact().unwrap();
+            assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait.max(Duration::from_secs(15)), "Compact expansion receipt", |a, _|
+                a.engine_action_events.iter().any(|e| ticket.matches(e))));
+            let reply = a.engine_action_events.iter().find(|e| ticket.matches(e)).unwrap();
+            assert!(reply.success, "Compact expansion: {} {}", reply.error_code, reply.error_msg);
+            if attempt == 0 { assert!(reply.added_markets.unwrap() > 0); }
+            else { assert_eq!(reply.added_markets, Some(0)); }
+            println!("FIRETEST Compact attempt {attempt}: added={:?}", reply.added_markets);
+            assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "Compact catalogue refresh", |a, b|
+                a.snapshot().market_list_events > lists
+                && [a, b].into_iter().all(|s| requested.iter().all(|name| s.state_snapshot().markets().get(name).is_some()))));
+            assert!(!b.engine_action_events.iter().any(|e| ticket.matches(e)), "Receipt must be addressed");
+        }
+        for market in before.markets().iter() {
+            assert!(a.state_snapshot().markets().get(market.name()).is_some(), "Existing market removed");
+        }
+        let mut late = Session::connect("Compact-Late", &cfg, keys, None);
+        assert!(pump_pair_until_sessions(&mut a, &mut late, cfg.wait, "Compact late client", |_, late|
+            requested.iter().all(|name| late.state_snapshot().markets().get(name).is_some())));
+        assert_eq!(late.snapshot().parse_failed, 0);
+    }));
+    a.client.strategies().delete(id, "").unwrap();
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "Compact fixture cleanup", |a, b|
+        a.strategy_snapshot(id).is_none() && b.strategy_snapshot(id).is_none()));
+    if let Err(panic) = result { std::panic::resume_unwind(panic); }
+    for session in [&a, &b] { assert_eq!(session.snapshot().parse_failed, 0); }
+    println!("FIRETEST_EXPAND_COMPACT_MARKETS_PASS: new markets, repeat=0, observer and late client; fixture removed");
 }
 
 #[test]

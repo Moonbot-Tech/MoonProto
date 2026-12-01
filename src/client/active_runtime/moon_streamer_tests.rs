@@ -51,4 +51,8 @@ fn moon_streamer_public_actions_encode_only_the_users_choice_and_keep_the_legacy
     client.settings().set_moon_stream_enabled(false).unwrap();
     assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::Ui(UiRuntimeCommand::MoonStream(false))));
     assert!(rx.try_recv().is_err());
+    let ticket = client.markets().expand_compact().unwrap();
+    assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::EngineAction { kind, ticket: queued, payload }
+        if kind == crate::events::EngineActionKind::ExpandCompactMarkets && queued == ticket
+            && payload[11] == 41 && payload[12..] == [0; 10]));
 }

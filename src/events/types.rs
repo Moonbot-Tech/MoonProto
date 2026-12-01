@@ -276,6 +276,8 @@ pub enum EngineActionKind {
     },
     /// Save the Linux core's RAM mode and request its service restart if changed.
     SetExtremeMemoryMode { enabled: bool },
+    /// Add checked strategy whitelist markets without restarting a Compact core.
+    ExpandCompactMarkets,
     TransferAsset {
         asset: String,
         qty: f64,
@@ -311,6 +313,9 @@ pub struct EngineActionEvent {
     pub success: bool,
     pub error_code: i32,
     pub error_msg: String,
+    /// Number added by a successful `ExpandCompactMarkets` action, including zero.
+    /// The catalogue refresh follows separately; other actions return `None`.
+    pub added_markets: Option<u32>,
 }
 
 impl EngineActionEvent {

@@ -5,6 +5,7 @@ mod telegram;
 mod services;
 mod strategy_refresh;
 mod moon_streamer;
+mod compact_markets;
 mod trade_time;
 mod n2_controls;
 use crate::commands::arb::build_arb_prices;

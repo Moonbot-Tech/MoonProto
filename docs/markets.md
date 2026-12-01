@@ -11,6 +11,47 @@ server-index refresh after reconnect/server restart. Applications should read
 the maintained state and events from `MoonClient` snapshots/events, not parse
 market payloads or server indexes themselves.
 
+## Expanding a Compact core's market list
+
+MoonBot 7.73 N8 can add markets from the whitelists of checked strategies without
+restarting. Save the edited strategies and wait for their confirmation, then call:
+
+```rust
+let ticket = client.markets().expand_compact()?;
+// In the normal event loop:
+if let moonproto::Event::EngineAction(result) = event {
+    if ticket.matches(&result) {
+        if result.success {
+            println!("Added {} markets", result.added_markets.unwrap());
+        } else {
+            eprintln!("{}: {}", result.error_code, result.error_msg);
+        }
+    }
+}
+```
+
+The core reads its confirmed strategy whitelists, including checked strategies
+that have not started. It adds eligible pairs up to its 400-market limit.
+Existing markets, their handles and active orders stay in place. Repeating the
+request is safe; a successful zero means no more markets were added. Removing a
+ticker from a whitelist does not unload its market from the running core.
+
+After the reply, the SDK automatically requests the core's updated catalogue,
+including after an error that may have left a partial addition. Completion of
+that refresh emits `MarketsEvent::MarketsListReplaced`; added names also produce
+`NewMarketsAdded`. Read the current snapshot or invalidate name caches using
+`markets_version()`. No reconnect or trade subscription is needed. The action
+receipt itself does not mean the catalogue refresh has already arrived.
+
+`refresh_stats()` updates volumes and deltas for loaded markets; it does not
+expand the core's list. There is no automatic expansion timer. The request uses
+the existing action timeout; on failure, show the core's error and allow a retry.
+
+An increase in catalogue size is not evidence of an exchange change: a Compact
+core can add many markets at once. Check the server identity before replacing a
+client session. `NewMarketsAdded` describes newly visible names, not an exchange
+listing announcement.
+
 ## Reading State
 
 `MarketsState::find(input)` / `search(input, limit)` are the normal terminal

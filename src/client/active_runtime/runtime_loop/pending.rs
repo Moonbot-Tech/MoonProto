@@ -649,6 +649,7 @@ pub(super) fn poll_engine_actions(
     let now = Instant::now();
     while i < pending.len() {
         if (pending[i].kind == crate::events::EngineActionKind::RequestStrategiesSnapshot
+            || pending[i].kind == crate::events::EngineActionKind::ExpandCompactMarkets
             || pending[i].kind.is_moon_streamer())
             && (pending[i].peer_app_token != peer_app_token || pending[i].deadline <= now)
         {

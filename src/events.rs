@@ -678,6 +678,21 @@ impl EventDispatcher {
         kind: EngineActionKind,
         mut resp: EngineResponse,
     ) {
+        let mut added_markets = None;
+        if kind == EngineActionKind::ExpandCompactMarkets {
+            // An exchange refresh can add some markets before returning an error.
+            self.force_markets_list_refresh = true;
+            if resp.success {
+                added_markets = <[u8; 4]>::try_from(resp.data.as_ref()).ok()
+                    .map(i32::from_le_bytes).and_then(|n| u32::try_from(n).ok());
+                if resp.method != EngineMethod::ExpandCompactMarkets || added_markets.is_none() {
+                    added_markets = None;
+                    resp.success = false;
+                    resp.error_code = 0;
+                    resp.error_msg = "Invalid Compact expansion response".into();
+                }
+            }
+        }
         if kind.is_moon_streamer() && resp.success {
             let valid = if resp.method != EngineMethod::MoonStreamSettings {
                 false
@@ -732,6 +747,7 @@ impl EventDispatcher {
                 success: resp.success,
                 error_code: resp.error_code,
                 error_msg: resp.error_msg,
+                added_markets,
             })]);
     }
 
@@ -750,6 +766,7 @@ impl EventDispatcher {
                 success: false,
                 error_code: 0,
                 error_msg: error.into(),
+                added_markets: None,
             })]);
     }
 

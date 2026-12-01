@@ -3,6 +3,42 @@ use crate::commands::engine_api::{EngineMethod, EngineResponse};
 use crate::events::{EngineActionKind, Event, EventDispatcher};
 
 #[test]
+fn compact_expansion_matches_uid_and_discards_old_core_or_expired_reply() {
+    for stale in [0, 1, 2] {
+        let mut client = Client::new(tests::dummy_cfg());
+        client.testing_set_domain_ready(true);
+        client.peer_app_token = 1;
+        let mut d = EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        let payload = crate::commands::engine_request::expand_compact_markets();
+        assert_eq!(payload[11], 41);
+        assert_eq!(&payload[12..], &[0; 10]);
+        let ticket = EngineActionTicket {
+            kind: EngineActionKind::ExpandCompactMarkets,
+            request_uid: engine_request_uid(&payload), method: EngineMethod::ExpandCompactMarkets,
+        };
+        handle_command(&mut client, &mut d, RuntimeCommand::EngineAction {
+            kind: ticket.kind.clone(), ticket: ticket.clone(), payload,
+        }, &mut pending);
+        let (sliced, high, low) = client.take_send_queues_for_test();
+        assert!(high.is_empty() && low.is_empty() && sliced.len() == 1 && sliced[0].encrypted);
+        let resp = EngineResponse {
+            ver: crate::commands::registry::CURRENT_PROTO_CMD_VER, request_uid: ticket.request_uid.unwrap(),
+            method: ticket.method, success: true, error_code: 0, error_msg: String::new(),
+            data: 2i32.to_le_bytes().to_vec(),
+        };
+        assert!(client.pending_api.api_pending.dispatch(resp.clone()).is_none());
+        if stale == 1 { pending.engine_actions[0].deadline = Instant::now(); }
+        poll_engine_actions(&mut pending.engine_actions, &mut d, &client.pending_api.api_pending,
+            if stale == 2 { 2 } else { 1 });
+        assert!(pending.engine_actions.is_empty());
+        assert!(matches!(&d.take_queued_events()[..], [Event::EngineAction(e)]
+            if ticket.matches(e) && e.success == (stale == 0) && e.added_markets == (stale == 0).then_some(2)));
+        assert!(client.pending_api.api_pending.dispatch(resp).is_some());
+    }
+}
+
+#[test]
 fn extreme_memory_action_is_encrypted_and_does_not_predict_running_mode() {
     for enabled in [false, true] {
         for success in [false, true] {
