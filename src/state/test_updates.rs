@@ -4,6 +4,8 @@ pub struct CoreTestVersion {
     /// Version multiplied by 100, for example 773 for 7.73.
     pub version: u32,
     pub suffix: String,
+    /// Archive modification time in Unix seconds (UTC). Older cores omit this field.
+    pub archive_mtime: Option<i64>,
 }
 
 impl CoreTestVersion {
@@ -51,13 +53,20 @@ pub(crate) fn parse(data: &[u8]) -> Option<CoreTestUpdateState> {
     let mut pos = 13;
     let suffix = read_string(data, &mut pos)?;
     let error = read_string(data, &mut pos)?;
+    let archive_mtime = if pos == data.len() {
+        None
+    } else {
+        let time = crate::commands::strict_read::read_i64(data, &mut pos)?;
+        if (version == 0 && time != 0) || (version > 0 && time <= 0) { return None; }
+        Some(time)
+    };
     let latest = if version == 0 {
         if !suffix.is_empty() { return None; }
         None
     } else {
         if suffix.is_empty() || suffix.len() > 16 || !suffix.as_bytes()[0].is_ascii_uppercase()
             || !suffix.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) { return None; }
-        Some(CoreTestVersion { version, suffix })
+        Some(CoreTestVersion { version, suffix, archive_mtime })
     };
     Some(CoreTestUpdateState { revision, status, latest, error })
 }
@@ -90,6 +99,7 @@ mod tests {
         let build = state.latest.as_ref().unwrap();
         assert_eq!(build.name(), "MoonBot-N8");
         assert_eq!(build.display_name(), "7.73 N8");
+        assert_eq!(build.archive_mtime, None);
         assert!(is_startup_state_payload(&bytes));
         assert_eq!(&crate::commands::ui::build_check_test_update(42)[..],
             &[68, 4, 0, 42, 0, 0, 0, 0, 0, 0, 0]);
@@ -98,6 +108,20 @@ mod tests {
             fixture(1, 2, 773, "../N8", ""), fixture(1, 2, 0, "N8", "")] {
             assert!(UICommand::parse(&bytes).is_none());
         }
+    }
+
+    #[test]
+    fn archive_time_is_optional_on_legacy_packets_and_complete_when_present() {
+        let legacy = fixture(2, 2, 773, "N8", "");
+        let mut wire = legacy.clone();
+        wire.extend_from_slice(&1796156614_i64.to_le_bytes());
+        let UICommand::TestUpdateState(state) = UICommand::parse(&wire).unwrap() else { panic!() };
+        assert_eq!(state.latest.as_ref().unwrap().archive_mtime, Some(1796156614));
+        for len in legacy.len() + 1..wire.len() { assert!(UICommand::parse(&wire[..len]).is_none()); }
+        let mut empty = fixture(3, 2, 0, "", "");
+        empty.extend_from_slice(&0_i64.to_le_bytes());
+        let UICommand::TestUpdateState(state) = UICommand::parse(&empty).unwrap() else { panic!() };
+        assert!(state.latest.is_none());
     }
 
     #[test]

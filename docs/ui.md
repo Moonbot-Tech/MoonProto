@@ -203,17 +203,21 @@ not download or install an update.
 
 Read `snapshot.settings().test_update` after `SettingsEvent::TestUpdateChanged`
 and when opening the UI. Its status is `Unknown`, `Checking`, `Ready`, or
-`Failed`. `None` means the state has not arrived. `Ready` with `latest == None`
-means the publisher advertises no test build. `Failed` includes `error`; it
-must not be displayed as "no updates". The last successful `latest` is retained
-while checking and after a failed check.
+`Failed`. `None` means the state has not arrived. For `Ready` with
+`latest == None`, show “No new test version” and omit the install action.
+`Failed` includes the check error. The last successful `latest` is retained
+while checking and after a failed check. Offer installation only in `Ready`.
 
 `latest.version` is the version multiplied by 100 (773 means 7.73),
 `latest.suffix` is the test suffix, `latest.display_name()` returns `7.73 N8`,
 and `latest.name()` returns the exact install name `MoonBot-N8`.
-This is the latest published test, not a promise that it is newer than the
-connected core. Compare the displayed identity with the connected core before
-offering an update; an already installed build does not need reinstalling.
+`latest.archive_mtime` is the archive modification time in Unix seconds (UTC),
+or `None` on cores that omit it. The core offers the latest published archive
+when its base version is higher, or the base matches and its suffix differs
+from the installed build. Suffixes are labels: if N1 was uploaded after N2,
+a core on N2 can offer N1. A 7.74 core hides 7.73 N8, while 7.73 N8 can offer
+7.74 N1. Clients receiving a raw publication from an older core can use the
+same base-version and exact-identity checks.
 
 After the user chooses to install the advertised build:
 
