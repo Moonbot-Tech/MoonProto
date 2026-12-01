@@ -5989,8 +5989,14 @@ fn run_manual_strategy_snapshot_check(cfg: &FireConfig, keys: ImportedKeys, supp
             .with_connect_timeout(cfg.connect_timeout),
         cfg.connect_timeout + cfg.wait,
     ).expect("manual strategies: connect");
+    // Blocking readiness and lifecycle delivery use different channels.
+    // Consume the initial Ready before checking for another one during refresh.
+    let deadline = Instant::now() + cfg.wait;
+    while !client.drain_lifecycle_events().iter().any(|event| matches!(event, LifecycleEvent::Ready)) {
+        assert!(Instant::now() < deadline, "manual strategies: initial Ready event not delivered");
+        std::thread::sleep(PUMP_SLICE);
+    }
     client.drain_events();
-    client.drain_lifecycle_events();
     let mut baseline = client.snapshot().unwrap();
     let subscriptions = client.active_subscriptions();
     let ids = |snapshot: &moonproto::MoonStateSnapshot| {
@@ -6067,11 +6073,15 @@ fn run_manual_market_stats_check(cfg: &FireConfig, keys: ImportedKeys) {
             .with_connect_timeout(cfg.connect_timeout),
     ).expect("manual stats: connect");
     let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
-    loop {
-        if client.drain_lifecycle_events().iter().any(|e| matches!(e, LifecycleEvent::Ready)) {
-            break;
+    'init: loop {
+        for event in client.drain_lifecycle_events() {
+            match event {
+                LifecycleEvent::Ready => break 'init,
+                LifecycleEvent::ConnectFailed { error } => panic!("manual stats: connection failed: {error:?}"),
+                _ => {}
+            }
         }
-        assert!(Instant::now() < deadline, "manual stats: initialization timed out");
+        assert!(Instant::now() < deadline, "manual stats: initialization timed out: {:?}", client.startup_status());
         std::thread::sleep(PUMP_SLICE);
     }
     let snapshot = client.snapshot().expect("manual stats: ready snapshot");
@@ -10415,6 +10425,32 @@ fn run_problems_gate(cfg: &FireConfig, keys: ImportedKeys, a: &mut Session, b: &
             "problem packets must parse"
         );
     }
+}
+
+#[test]
+#[ignore = "live MoonBot 7.73 N8 required; checks test-build metadata without installing"]
+fn fire_test_test_update_discovery() {
+    let _live_test_lock = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _err_emu = ErrEmuGuard::set(0);
+    let mut a = Session::connect("TestUpdate-A", &cfg, keys, None);
+    let mut b = Session::connect("TestUpdate-B", &cfg, keys, None);
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "test update startup state", |a, b|
+        [a, b].into_iter().all(|s| s.state_snapshot().settings().test_update.is_some())));
+    let before = a.state_snapshot().settings().test_update.clone().unwrap();
+    a.client.settings().check_test_update().unwrap();
+    assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "test update discovery", |a, b| {
+        let a = a.state_snapshot().settings().test_update.clone().unwrap();
+        let b = b.state_snapshot().settings().test_update.clone().unwrap();
+        !Arc::ptr_eq(&a, &before) && a == b && a.status == moonproto::CoreTestUpdateStatus::Ready
+    }), "check did not succeed: {:?}", a.state_snapshot().settings().test_update);
+    let expected = a.state_snapshot().settings().test_update.clone();
+    let mut late = Session::connect("TestUpdate-Late", &cfg, keys, None);
+    assert!(pump_pair_until_sessions(&mut a, &mut late, cfg.wait, "test update late client", |_, late|
+        late.state_snapshot().settings().test_update == expected));
+    for session in [&a, &b, &late] { assert_eq!(session.snapshot().parse_failed, 0); }
+    println!("FIRETEST_TEST_UPDATE_DISCOVERY_PASS: {:?}; all clients agree; no installation requested", expected);
 }
 
 #[test]

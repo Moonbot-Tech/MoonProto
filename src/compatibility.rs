@@ -20,8 +20,9 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.73 N7",
-        comment: "7.73 N7 adds settings().set_extreme_memory_mode() for Linux systemd cores; changing the mode saves it and restarts the service. \
+        minimum_core_version: "7.73 N8",
+        comment: "7.73 N8 discovers the latest published test build for the core's platform and supports settings().check_test_update(). \
+                  7.73 N7 adds settings().set_extreme_memory_mode() for Linux systemd cores; changing the mode saves it and restarts the service. \
                   7.73 N6 adds history().request_server_chart() for manual downloads from ChartServer. \
                   N6 also correlates addressed core-update replies and retained download/preparation/closing/failure progress by request UID. \
                   N6 reports Info, Warning and Error severity on server log events through the existing log subscription. \

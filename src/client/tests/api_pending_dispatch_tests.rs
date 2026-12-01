@@ -328,16 +328,49 @@ fn core_management_commands_use_encrypted_high_queue_without_replacing_legacy_up
     assert!(client.take_server_update_sent());
     client.ui_core_update(0x12345678, "targeted", false);
     client.ui_settings_snapshot_request(42, -1);
+    client.send_typed_domain_cmd(crate::commands::ui::build_check_test_update(43), Command::UI);
     let (sliced, high, low) = client.take_send_queues_for_test();
     assert!(sliced.is_empty() && low.is_empty());
-    assert_eq!(high.len(), 3);
+    assert_eq!(high.len(), 4);
     assert!(high.iter().all(|item| item.cmd == Command::UI.to_byte() && item.encrypted));
     assert_eq!(&high[0].data[..3], &[6, 4, 0]);
     assert_eq!(&high[1].data[..3], &[6, 5, 0]);
     assert_eq!(&high[1].data[3..11], &0x12345678u64.to_le_bytes());
     assert_eq!(&high[2].data[..3], &[53, 4, 0]);
     assert_eq!(&high[2].data[11..19], &42u64.to_le_bytes());
+    assert_eq!(&high[3].data, &[68, 4, 0, 43, 0, 0, 0, 0, 0, 0, 0]);
     assert!(!client.server_update_sent(), "targeted downloader does not set the terminal update flag");
+}
+
+#[test]
+fn test_update_state_arrives_before_init_and_resets_with_the_core() {
+    use crate::events::Event;
+    use crate::state::{SettingsEvent, test_updates::fixture};
+    let mut client = Client::new(dummy_cfg());
+    let key = install_server_decode_session(&mut client, 42);
+    client.authorized = true;
+    client.auth_status = AuthStatus::AuthDone;
+    assert!(!client.subscriptions.domain_ready);
+    let mut dispatcher = EventDispatcher::new();
+    let other = EventDispatcher::new();
+    for (sequence, revision, expected) in [(1, 4, 1), (1, 4, 0), (2, 3, 0)] {
+        let wire = build_server_crypted_payload(&key, sequence, Command::UI, &fixture(revision, 2, 773, "N8", ""));
+        let mut mode = RunMode::new(&mut dispatcher);
+        ProtocolCore { client: &mut client }.dispatch_command_owned(
+            Command::Crypted.to_byte(), wire, 0, 100, false, None, &mut mode,
+        );
+        let events = mode.dispatcher.take_queued_events();
+        assert_eq!(events.iter().filter(|event| matches!(event,
+            Event::Settings(SettingsEvent::TestUpdateChanged))).count(), expected);
+    }
+    let retained = dispatcher.snapshot();
+    assert_eq!(retained.settings().test_update.as_ref().unwrap().revision, 4);
+    assert!(other.snapshot().settings().test_update.is_none());
+    client.server_token = 43;
+    dispatcher.dispatch_into_active_actions(Command::UI, &fixture(0, 0, 0, "", ""), 200, &mut Vec::new(),
+        &crate::events::ActiveDispatchContext::from_client(&client), &mut Vec::new());
+    assert_eq!(dispatcher.snapshot().settings().test_update.as_ref().unwrap().revision, 0);
+    assert_eq!(retained.settings().test_update.as_ref().unwrap().revision, 4);
 }
 
 #[test]

@@ -236,6 +236,7 @@ impl EventDispatcher {
             // merged after that history by NewsState::apply_history.
             self.news.clear_for_hard_session();
             self.settings.linux_update = None;
+            self.settings.test_update = None;
             self.settings.problems = Default::default();
             self.settings.telegram = None;
             self.settings.watchdogs = None;
@@ -249,6 +250,7 @@ impl EventDispatcher {
             && self.last_known_peer_app_token != ctx.peer_app_token
         {
             self.news.clear_for_new_world();
+            self.settings.test_update = None;
             self.settings.problems = Default::default();
             self.settings.telegram = None;
             self.settings.watchdogs = None;

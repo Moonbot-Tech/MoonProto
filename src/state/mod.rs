@@ -37,6 +37,8 @@ pub(crate) mod orders;
 mod problems;
 mod telegram;
 mod services;
+pub(crate) mod test_updates;
+pub use test_updates::{CoreTestUpdateState, CoreTestUpdateStatus, CoreTestVersion};
 pub use services::*;
 pub(crate) mod report;
 mod report_traces;

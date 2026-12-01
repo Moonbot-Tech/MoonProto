@@ -78,7 +78,7 @@ pub use builders::build_chart_text_snapshot_for_test;
 #[cfg(test)]
 pub(crate) use builders::build_new_market_notify;
 pub(crate) use builders::{
-    build_linux_update, build_core_update, build_settings_snapshot_request, build_moon_stream, build_cancel_all_exchange_buys,
+    build_linux_update, build_core_update, build_check_test_update, build_settings_snapshot_request, build_moon_stream, build_cancel_all_exchange_buys,
     build_alert_object, build_alert_snapshot_request, build_arb_activate_notify, build_auto_detect,
     build_chart_text_state, build_client_settings, build_emu_trades,
     build_kernel_license_state_request, build_lev_manage, build_logs_subscribe, build_mm_orders_subscribe,
@@ -181,7 +181,7 @@ pub(crate) fn is_startup_state_payload(payload: &[u8]) -> bool {
     matches!(payload.first(), Some(
         &CMD_RUNTIME_STATE | &CMD_KERNEL_LICENSE_STATE | &CMD_PROFIT_STATE
         | &CMD_NEWS_RELAY | &CMD_NEWS_HISTORY | &CMD_HL_REQUEST_LIMIT_STATE
-        | &CMD_PROBLEMS_STATE | &CMD_PROBLEM_NOTIFY | &CMD_TELEGRAM_STATE | &CMD_LINUX_STATE | &58 | &61
+        | &CMD_PROBLEMS_STATE | &CMD_PROBLEM_NOTIFY | &CMD_TELEGRAM_STATE | &CMD_LINUX_STATE | &58 | &61 | &67
     ))
 }
 
@@ -2132,6 +2132,7 @@ pub enum UICommand {
     ChartTextSnapshot(ChartTextSnapshotCommand),
     OrdersHistoryRequest(OrdersHistoryRequest),
     RuntimeState(RuntimeStateCommand),
+    TestUpdateState(std::sync::Arc<crate::CoreTestUpdateState>),
     RestartNow {
         uid: u64,
     },

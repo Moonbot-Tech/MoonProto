@@ -106,6 +106,13 @@ fn write_autostart_config2(out: &mut Vec<u8>, blob: &[u8]) {
     out.extend_from_slice(WireAutoStartConfig2::from_blob(blob).as_bytes());
 }
 
+/// Request a fresh test-build check without installing it.
+pub(crate) fn build_check_test_update(uid: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(11);
+    write_header(&mut out, 68, uid);
+    out
+}
+
 /// CmdId=2 `TSettingsRequest` (empty body).
 #[doc(hidden)]
 pub(crate) fn build_settings_request(uid: u64) -> Vec<u8> {

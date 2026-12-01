@@ -28,6 +28,11 @@ impl EventDispatcher {
         // Recovery only fills missing initial states. A live update may overtake
         // this Sliced reply, so an already received value must not be replaced.
         let settings = &mut self.settings;
+        if let Some(state) = state.test_update {
+            if let Some(event) = settings.apply(UICommand::TestUpdateState(state)) {
+                self.queued_events.extend([Event::Settings(event)]);
+            }
+        }
         let missing = [
             (settings.runtime_state.is_none(), UICommand::RuntimeState(state.runtime)),
             (settings.kernel_license_state.is_none(), UICommand::KernelLicenseState(state.license)),

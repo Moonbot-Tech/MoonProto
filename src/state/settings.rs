@@ -35,6 +35,8 @@ use crate::time::MoonTime;
 /// full settings snapshot fully replaces `client_settings`.
 #[derive(Debug, Clone, Default)]
 pub struct SettingsState {
+    /// Test-build discovery for this core's platform; absent until received.
+    pub test_update: Option<std::sync::Arc<super::CoreTestUpdateState>>,
     /// Last received client settings snapshot.
     pub client_settings: Option<ClientSettingsCommand>,
     /// Current settings fallback for append-only packet tails.
@@ -86,6 +88,8 @@ pub struct SettingsState {
 
 #[derive(Debug, Clone)]
 pub enum SettingsEvent {
+    /// Test-build checking status or result changed; read `settings().test_update`.
+    TestUpdateChanged,
     /// Full Telegram snapshot replaced. This is not an acknowledgement of an action.
     TelegramUpdated,
     WatchDogsUpdated,
@@ -347,6 +351,13 @@ impl SettingsState {
                 Some(SettingsEvent::HyperliquidRequestLimitUpdated)
             }
 
+            UICommand::TestUpdateState(state) => {
+                if self.test_update.as_ref().is_some_and(|old| old.revision >= state.revision) {
+                    return None;
+                }
+                self.test_update = Some(state);
+                Some(SettingsEvent::TestUpdateChanged)
+            }
             UICommand::LinuxUpdate { reply_to, error, state } => {
                 let current = match &self.linux_update {
                     Some(old) if old.host_id == state.host_id && old.revision > state.revision => old.clone(),

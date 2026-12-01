@@ -620,6 +620,10 @@ fn handle_ui_command(
     cmd: UiRuntimeCommand,
 ) -> bool {
     match cmd {
+        UiRuntimeCommand::CheckTestUpdate => {
+            client.send_typed_domain_cmd(crate::commands::ui::build_check_test_update(rand::random()), Command::UI);
+            false
+        }
         UiRuntimeCommand::SettingsRequest => {
             client.ui_settings_request();
             false

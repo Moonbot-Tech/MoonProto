@@ -11,6 +11,7 @@ pub(crate) struct StartupSnapshot {
     pub(crate) profit: ProfitStateCommand,
     pub(crate) hyperliquid: HyperliquidRequestLimitStateCommand,
     pub(crate) strategies: StratRuntimeState,
+    pub(crate) test_update: Option<std::sync::Arc<crate::CoreTestUpdateState>>,
 }
 
 pub(crate) fn parse_startup_state(data: &[u8]) -> Option<StartupSnapshot> {
@@ -35,12 +36,20 @@ pub(crate) fn parse_startup_state(data: &[u8]) -> Option<StartupSnapshot> {
     let StratCommand::RuntimeState(strategies) = StratCommand::parse(take_record(&mut rest, 12)?)? else {
         return None;
     };
+    let test_update = if rest.get(4) == Some(&67) {
+        match UICommand::parse(take_record(&mut rest, 28)?)? {
+            UICommand::TestUpdateState(state) => Some(state),
+            UICommand::Skipped { .. } => None,
+            _ => return None,
+        }
+    } else { None };
     Some(StartupSnapshot {
         runtime,
         license,
         profit,
         hyperliquid,
         strategies,
+        test_update,
     })
 }
 

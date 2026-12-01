@@ -235,6 +235,7 @@ pub use key_import::{
 #[doc(hidden)]
 pub use protocol::Command;
 pub use state::{
+    CoreTestUpdateState, CoreTestUpdateStatus, CoreTestVersion,
     ChartAlertEvent, ChartAlertObject, ChartAlertsState, ChartTextSnapshot, ChartTextState,
     CoinCardCandlesEvent, CoinCardCandlesState, ExchangeKind, KernelHealth,
     MarketHistoryApplySummary, MarketHistoryCounts, MarketHistoryEvent, MarketHistoryTicket, MarketStats,

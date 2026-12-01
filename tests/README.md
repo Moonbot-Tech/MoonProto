@@ -68,6 +68,14 @@ application examples: some are intentionally low-level protocol guards.
   checksums. Snapshot regressions cover reordering, repeats, unrelated transfer
   IDs, corrupt/changed/truncated data, timeout and destination preservation.
 
+`fire_test_test_update_discovery` targets MoonBot 7.73 N8. It manually checks
+test-build metadata, compares the result on two connected clients and a late
+client, and never requests installation. Run it with
+`cargo test --features diagnostics --test fire_test fire_test_test_update_discovery -- --ignored --nocapture`.
+Local regressions cover the Delphi wire fixture, truncated/invalid input,
+pre-initialization encrypted delivery, reordering, duplicates, startup recovery,
+client isolation, session reset, and the encrypted check request.
+
 ## Runtime / Protocol Unit Tests
 
 Server-log regressions exercise all three levels through AES-GCM, with and

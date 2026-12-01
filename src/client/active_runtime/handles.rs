@@ -996,6 +996,13 @@ pub struct MoonSettings<'a> {
 }
 
 impl MoonSettings<'_> {
+    /// Check the latest published test build for this core's platform (MoonBot 7.73 N8+).
+    /// Returns when queued. Observe `SettingsEvent::TestUpdateChanged` and
+    /// `snapshot().settings().test_update`; checking does not install an update.
+    pub fn check_test_update(&self) -> Result<(), MoonClientError> {
+        self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::CheckTestUpdate))
+    }
+
     /// Request a fresh UI/settings snapshot and return immediately.
     pub fn refresh(&self) -> Result<(), MoonClientError> {
         self.client.request_client_settings()

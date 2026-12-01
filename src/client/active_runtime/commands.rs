@@ -101,6 +101,7 @@ pub(super) enum RuntimeCommand {
 
 pub(super) enum UiRuntimeCommand {
     SettingsRequest,
+    CheckTestUpdate,
     MmSubscribe(bool),
     LogsSubscribe(bool),
     SendSettings(crate::commands::ui::ClientSettingsCommand),
@@ -297,7 +298,7 @@ impl RuntimeCommand {
 impl UiRuntimeCommand {
     fn profile_source(&self) -> (u8, usize) {
         match self {
-            Self::SettingsRequest => (20, 0),
+            Self::SettingsRequest | Self::CheckTestUpdate => (20, 0),
             Self::MmSubscribe(_) => (21, 0),
             Self::LogsSubscribe(_) => (94, 0),
             Self::SendSettings(_) => (22, 1),

@@ -359,6 +359,12 @@ creating partial UI state without delaying safe startup metadata.
 When the server token changes after reconnect, MoonProto resets per-token
 trades/orderbook sync state before applying new indexed stream packets.
 
+`SettingsEvent::TestUpdateChanged` reports a change to
+`snapshot.settings().test_update`: checking status, the latest test build for
+the core's platform, or a check error. The same state is available on initial
+connection and after reconnect. Reading it does not start a check or an install;
+see [latest test build](ui.md#latest-test-build).
+
 ## One-Shot Requests
 
 Normal UI code queues refresh intents and consumes the resulting EventSink

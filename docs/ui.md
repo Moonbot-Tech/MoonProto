@@ -194,6 +194,41 @@ not discover named test builds or describe the terminal application's version.
 After the user chooses to install the release, call
 `client.settings().request_core_update("", true)?`.
 
+### Latest test build
+
+MoonBot **7.73 N8+** checks the latest published test build for its own platform
+at startup and hourly. Request an immediate check with
+`client.settings().check_test_update()?`. This queues a metadata check; it does
+not download or install an update.
+
+Read `snapshot.settings().test_update` after `SettingsEvent::TestUpdateChanged`
+and when opening the UI. Its status is `Unknown`, `Checking`, `Ready`, or
+`Failed`. `None` means the state has not arrived. `Ready` with `latest == None`
+means the publisher advertises no test build. `Failed` includes `error`; it
+must not be displayed as "no updates". The last successful `latest` is retained
+while checking and after a failed check.
+
+`latest.version` is the version multiplied by 100 (773 means 7.73),
+`latest.suffix` is the test suffix, `latest.display_name()` returns `7.73 N8`,
+and `latest.name()` returns the exact install name `MoonBot-N8`.
+This is the latest published test, not a promise that it is newer than the
+connected core. Compare the displayed identity with the connected core before
+offering an update; an already installed build does not need reinstalling.
+
+After the user chooses to install the advertised build:
+
+```rust
+// `latest` is the CoreTestVersion selected by the user.
+let request_uid = client.settings().request_core_update(&latest.name(), false)?;
+```
+
+Observe the addressed result and retained progress described below. Discovery
+state is shared by all terminals connected to the core and recovered on
+reconnect. Delayed or duplicate discovery messages cannot roll back newer state.
+No installation starts automatically after discovery.
+
+### Updating the core
+
 There are two independent update flows:
 
 | Call | Scope | Event |
