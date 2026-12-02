@@ -478,6 +478,30 @@ If restarting fails after saving, the choice remains saved for the next start.
 
 ### Starting and Stopping the Core
 
+`client.settings().request_core_restart()?` restarts **only the connected core
+process**, without downloading or changing its installed version. MoonBot 7.73 N10
+supports this on Windows and on Linux when running as its systemd service. The
+core uses its normal shutdown/save path and starts with its saved configuration.
+In Compact mode this rebuilds the market catalog from the current selection.
+Existing shutdown settings, including cancellation of entries on exit when
+enabled, still apply.
+
+The call returns a request UID. Match it to
+`SettingsEvent::CoreRestartResult { request_uid, error }`: a nonempty error explains
+a rejection; an empty error means the restart was accepted. This receipt can be
+lost when the core exits. Show a restarting state, keep the client connected, and
+wait for `LifecycleEvent::Connected { fresh: false }`, then request current settings
+until fresh state arrives (for example, once per second). Authorization can precede
+core initialization, so an early settings read can receive no response. Show the
+core as working once fresh state arrives. `ServerRestart` is optional:
+a full reconnect can discard the old process token before seeing the new one.
+`Ready` is the first initialization event and does not repeat on every
+reconnection. Do not automatically resend the request after a timeout or connection
+loss. Normal shutdown can take minutes when external services are unreachable;
+keep the restarting state until the connection and current state recover.
+The command also works after authorization while exchange initialization is
+still pending.
+
 `client.settings().restart_now()?` queues the normal MoonBot restart-now action:
 start the market runtime if needed, leave passive mode if needed, and start
 checked strategies. The call returns after the intent is queued; the observable

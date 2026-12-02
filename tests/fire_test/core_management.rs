@@ -1,5 +1,60 @@
 use super::*;
 
+#[test]
+#[ignore = "restarts the connected N10 test core process; requires allow_mutation=true"]
+fn fire_test_core_restart() {
+    let _guard = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    assert!(cfg.allow_mutation, "process restart requires a test core with mutation enabled");
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _loss = ErrEmuGuard::set(0);
+    let client = MoonClient::connect(
+        ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_transport_mode(cfg.transport_mode),
+        ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
+            .with_connect_timeout(cfg.connect_timeout),
+    ).expect("restart: connect");
+    let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
+    while !client.drain_lifecycle_events().iter().any(|event| matches!(event, LifecycleEvent::Ready)) {
+        assert!(Instant::now() < deadline, "restart: initial core not ready");
+        std::thread::sleep(PUMP_SLICE);
+    }
+    client.drain_events();
+    let uid = client.settings().request_core_restart().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let (mut connected, mut settings) = (false, false);
+    let mut next_refresh = Instant::now();
+    loop {
+        let reconnected = client.drain_lifecycle_events().iter()
+            .any(|event| matches!(event, LifecycleEvent::Connected { fresh: false }));
+        for event in client.drain_events() {
+            match event {
+                Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) if request_uid == uid =>
+                    assert!(error.is_empty(), "restart rejected: {error}"),
+                Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected && !reconnected => settings = true,
+                _ => {}
+            }
+        }
+        if reconnected {
+            connected = true;
+            settings = false;
+            next_refresh = Instant::now();
+            println!("OK: core transport reconnected; waiting for current settings");
+        }
+        if settings { break; }
+        assert!(Instant::now() < deadline, "restart: no working core after reconnect; connected={connected}");
+        if connected && Instant::now() >= next_refresh {
+            // Authorization can precede core initialization, which rejects early settings reads.
+            client.settings().refresh().unwrap();
+            next_refresh = Instant::now() + Duration::from_secs(1);
+        }
+        std::thread::sleep(PUMP_SLICE);
+    }
+    client.disconnect().unwrap();
+    client.wait_finished().unwrap();
+    println!("OK: core reconnected and returned current settings after the restart request");
+}
+
 pub(super) fn run_settings_snapshot_check(cfg: &FireConfig, keys: ImportedKeys) {
     use std::io::Read;
 

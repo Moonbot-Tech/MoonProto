@@ -55,4 +55,7 @@ fn moon_streamer_public_actions_encode_only_the_users_choice_and_keep_the_legacy
     assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::EngineAction { kind, ticket: queued, payload }
         if kind == crate::events::EngineActionKind::ExpandCompactMarkets && queued == ticket
             && payload[11] == 41 && payload[12..] == [0; 10]));
+    let uid = client.settings().request_core_restart().unwrap();
+    assert_ne!(uid, 0);
+    assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::Ui(UiRuntimeCommand::CoreRestart { uid: queued }) if queued == uid));
 }

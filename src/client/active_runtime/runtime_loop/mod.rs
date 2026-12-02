@@ -59,6 +59,10 @@ pub(super) fn runtime_loop(
                         client.ui_linux_update(*uid, *action, *revision);
                         return false;
                     }
+                    if let RuntimeCommand::Ui(UiRuntimeCommand::CoreRestart { uid }) = cmd {
+                        client.send_typed_domain_cmd(crate::commands::ui::build_core_restart(*uid), Command::UI);
+                        return false;
+                    }
                     true
                 });
             }

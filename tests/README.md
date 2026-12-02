@@ -76,7 +76,23 @@ Local regressions cover the Delphi wire fixture, truncated/invalid input,
 pre-initialization encrypted delivery, reordering, duplicates, startup recovery,
 client isolation, session reset, and the encrypted check request.
 
+`core_management::fire_test_core_restart` targets a dedicated MoonBot 7.73 N10
+core and requires `allow_mutation=true`. It sends one restart request, checks
+addressed errors, then waits for reconnection and a fresh settings response.
+It repeats only the settings read once per second: transport authorization can
+return before the core accepts application requests. The restart is sent once.
+It does not require `ServerRestart`, which a full reconnect may not emit.
+Run it separately from the full profile:
+
+```powershell
+cargo test --release --features diagnostics --test fire_test core_management::fire_test_core_restart -- --exact --ignored --nocapture
+```
+
 ## Runtime / Protocol Unit Tests
+
+Application-identity regressions cover the ordinary settings/reply path,
+per-client IDs, UTF-8 comments, session replacement, repeated settings, the
+transport retry budget of ten, and no early or malformed-message reply.
 
 Server-log regressions exercise all three levels through AES-GCM, with and
 without compression, both standalone and grouped delivery, replay suppression,

@@ -41,6 +41,10 @@ impl UICommand {
         let mut pos = 11usize;
 
         match cmd_id {
+            70 => {
+                if !read_bool(payload, &mut pos)? { return Some(UICommand::Skipped { cmd_id, uid, ver }); }
+                Some(UICommand::CoreRestartResult { request_uid: uid, error: read_string(payload, &mut pos)? })
+            }
             67 => Some(UICommand::TestUpdateState(std::sync::Arc::new(crate::state::test_updates::parse(&payload[pos..])?))),
             CMD_TELEGRAM_STATE | 58 | 61 => {
                 let len = u32::from_le_bytes(payload.get(pos..pos + 4)?.try_into().ok()?) as usize;

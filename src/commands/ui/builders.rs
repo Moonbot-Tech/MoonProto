@@ -10,6 +10,13 @@ pub(crate) fn build_client_application(uid: u64, id: u64, comment: &str) -> Vec<
     out
 }
 
+pub(crate) fn build_core_restart(uid: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(14);
+    write_header(&mut out, 70, uid);
+    out.extend_from_slice(&[0, 0, 0]);
+    out
+}
+
 /// Build CmdId=1 `TClientSettingsCommand`. The version is written as `CURRENT_PROTO_CMD_VER` (v4),
 /// so BuyIceberg/SellIceberg/SignOrders **always** go on the wire.
 #[doc(hidden)]

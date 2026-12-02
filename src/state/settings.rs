@@ -140,6 +140,9 @@ pub enum SettingsEvent {
         is_release: bool,
         error: String,
     },
+    /// A process-restart request was accepted (empty error) or rejected.
+    /// Reconnection to the restarted core, not this receipt, confirms completion.
+    CoreRestartResult { request_uid: u64, error: String },
     /// A settings archive download finished. On failure a partial file may remain.
     SettingsSnapshotDownloaded {
         path: std::path::PathBuf,
@@ -310,6 +313,7 @@ impl SettingsState {
             | UICommand::ProblemsTest(_)
             | UICommand::Shutdown { .. } => None,
 
+            UICommand::CoreRestartResult { request_uid, error } => Some(SettingsEvent::CoreRestartResult { request_uid, error }),
             UICommand::UpdateVersion(u) if u.only_this_core => Some(SettingsEvent::CoreUpdateResult {
                 reply_to: u.reply_to,
                 version_name: u.version_name,

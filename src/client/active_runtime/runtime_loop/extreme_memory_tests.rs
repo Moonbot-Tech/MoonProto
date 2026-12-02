@@ -3,6 +3,25 @@ use crate::commands::engine_api::{EngineMethod, EngineResponse};
 use crate::events::{EngineActionKind, Event, EventDispatcher};
 
 #[test]
+fn process_restart_is_one_addressed_intent_and_does_not_predict_shutdown_or_repeat() {
+    let mut client = Client::new(tests::dummy_cfg());
+    client.testing_set_domain_ready(true);
+    let mut d = EventDispatcher::new();
+    let mut pending = RuntimePending::default();
+    handle_command(&mut client, &mut d, RuntimeCommand::Ui(UiRuntimeCommand::CoreRestart { uid: 42 }), &mut pending);
+    let (sliced, high, low) = client.take_send_queues_for_test();
+    assert!(sliced.is_empty() && low.is_empty());
+    assert_eq!(high.len(), 1);
+    assert!(high[0].encrypted);
+    assert_eq!(high[0].cmd, Command::UI.to_byte());
+    assert_eq!(&high[0].data[3..11], &42u64.to_le_bytes());
+    assert_eq!(high[0].data[0], 70);
+    assert_eq!(&high[0].data[11..], &[0, 0, 0]);
+    assert!(d.take_queued_events().is_empty());
+    assert!(pending.engine_actions.is_empty());
+}
+
+#[test]
 fn compact_expansion_matches_uid_and_discards_old_core_or_expired_reply() {
     for stale in [0, 1, 2] {
         let mut client = Client::new(tests::dummy_cfg());

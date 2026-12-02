@@ -37,6 +37,24 @@ fn application_identity_follows_core_settings_on_startup_and_recovery() {
 }
 
 #[test]
+fn restart_receipts_keep_the_request_uid_and_are_available_before_init() {
+    for error in ["", "This core is not running as its service"] {
+        let mut payload = crate::commands::ui::build_core_restart(42);
+        payload.truncate(11);
+        payload.push(1);
+        write_string(&mut payload, error);
+        let mut d = EventDispatcher::new();
+        let client = crate::client::Client::new(dummy_client_cfg());
+        let mut out = Vec::new();
+        dispatch_active_packet_for_test(&mut d, Command::UI, &payload, 1000, &mut out, &client, &mut Vec::new());
+        assert!(matches!(&out[..], [Event::Settings(crate::state::SettingsEvent::CoreRestartResult { request_uid: 42, error: actual })]
+            if actual == error));
+        d.queue_events(out);
+        assert_eq!(d.startup_linux_events(0).count(), 1);
+    }
+}
+
+#[test]
 fn application_payload_matches_delphi_fixture() {
     let id = 0xEB92_9D0A_1D33_2441;
     let payload = crate::commands::ui::build_client_application(7, id, "Original MoonBot terminal");

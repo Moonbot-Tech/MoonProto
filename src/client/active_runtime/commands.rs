@@ -102,6 +102,7 @@ pub(super) enum RuntimeCommand {
 pub(super) enum UiRuntimeCommand {
     SettingsRequest,
     CheckTestUpdate,
+    CoreRestart { uid: u64 },
     MmSubscribe(bool),
     LogsSubscribe(bool),
     SendSettings(crate::commands::ui::ClientSettingsCommand),
@@ -302,7 +303,7 @@ impl UiRuntimeCommand {
             Self::MmSubscribe(_) => (21, 0),
             Self::LogsSubscribe(_) => (94, 0),
             Self::SendSettings(_) => (22, 1),
-            Self::UpdateVersion { .. } | Self::CoreUpdate { .. } | Self::LinuxUpdate { .. } => (23, 0),
+            Self::UpdateVersion { .. } | Self::CoreUpdate { .. } | Self::LinuxUpdate { .. } | Self::CoreRestart { .. } => (23, 0),
             Self::DownloadSettingsSnapshot(_) => (96, 0),
             Self::ChangeKey(_) => (97, 0),
             Self::SwitchDex(_) => (24, 1),

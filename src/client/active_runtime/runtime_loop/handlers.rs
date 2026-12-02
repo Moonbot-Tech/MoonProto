@@ -624,6 +624,10 @@ fn handle_ui_command(
             client.send_typed_domain_cmd(crate::commands::ui::build_check_test_update(rand::random()), Command::UI);
             false
         }
+        UiRuntimeCommand::CoreRestart { uid } => {
+            client.send_typed_domain_cmd(crate::commands::ui::build_core_restart(uid), Command::UI);
+            false
+        }
         UiRuntimeCommand::SettingsRequest => {
             client.ui_settings_request();
             false

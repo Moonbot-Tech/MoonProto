@@ -1252,6 +1252,17 @@ impl MoonSettings<'_> {
         self.client.request_core_shutdown()
     }
 
+    /// Restart only the connected core process, keeping its installed version and configuration.
+    /// Requires MoonBot 7.73 N10 (Windows or a Linux systemd service).
+    /// Match the returned UID to `SettingsEvent::CoreRestartResult` for rejection/acceptance.
+    /// The core can disconnect before its receipt arrives: observe reconnection to the new core
+    /// before reporting completion. Do not automatically resend the restart request.
+    pub fn request_core_restart(&self) -> Result<u64, MoonClientError> {
+        let uid = random_nonzero_u64();
+        self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::CoreRestart { uid }))?;
+        Ok(uid)
+    }
+
     /// Clear all confirmed problems and pending detector hypotheses on the core.
     /// All terminals receive a fresh list. Local state changes only on that reply;
     /// a still-present cause can subsequently produce a new problem.

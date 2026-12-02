@@ -21,7 +21,8 @@ pub struct CoreCompatibility {
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
         minimum_core_version: "7.73 N10",
-        comment: "7.73 N10 records the stable application ID and comment supplied through ClientConfig::with_application(). \
+        comment: "7.73 N10 adds settings().request_core_restart() for Windows and Linux systemd cores, \
+                  and records the stable application ID and comment supplied through ClientConfig::with_application(). \
                   Updated 7.73 N9 cores provide the configured public exchange API key in server_info().api_key, refreshed with server identity. \
                   7.73 N8 discovers the latest published test build for the core's platform and supports settings().check_test_update(). \
                   N8 also supports markets().expand_compact(): add checked strategy whitelist markets without restarting the core. \

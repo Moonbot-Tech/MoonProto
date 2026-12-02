@@ -827,7 +827,8 @@ impl EventDispatcher {
     }
 
     pub(crate) fn startup_linux_events(&mut self, from: usize) -> impl Iterator<Item = Event> + '_ {
-        self.queued_events.extract_since(from, |event| matches!(event, Event::Settings(crate::state::SettingsEvent::LinuxUpdate { .. })))
+        self.queued_events.extract_since(from, |event| matches!(event,
+            Event::Settings(crate::state::SettingsEvent::LinuxUpdate { .. } | crate::state::SettingsEvent::CoreRestartResult { .. })))
     }
 
     /// Remove and return events accumulated during one-shot waits.
