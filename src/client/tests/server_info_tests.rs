@@ -38,6 +38,7 @@ fn set_server_info_updates_storage_and_is_retrievable_via_getter() {
         exchange_name: Some("Binance Futures".to_string()),
         base_currency_name: Some("USDT".to_string()),
         base_currency_code: Some(BaseCurrency::USDT),
+        api_key: Some("example-public-key".into()),
         ..Default::default()
     };
     client.set_server_info(info.clone());

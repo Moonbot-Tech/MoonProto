@@ -872,6 +872,7 @@ mod tests {
         client.set_server_info(ServerInfo {
             server_version: Some(771),
             version_suffix: Some("R1".into()),
+            api_key: Some("previous-public-key".into()),
             ..Default::default()
         });
         client
@@ -987,12 +988,17 @@ mod tests {
         assert_eq!(&sent[0].data[18..], &[4, 0, 0, 0, 0, 0, 0, 0]);
         assert!(!client.subscriptions.subscription_registry.lock().active_subscriptions().server_logs);
 
-        assert!(client.pending_api.api_pending.dispatch(identity_response(uid, true)).is_none());
+        let mut response = identity_response(uid, true);
+        response.data.extend_from_slice(&1u32.to_le_bytes());
+        crate::commands::registry::write_string(&mut response.data, "updated-public-key");
+        assert!(client.pending_api.api_pending.dispatch(response).is_none());
         assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
         publish_snapshot(&dispatcher, &snapshot);
         assert_eq!(snapshot.read().as_ref().unwrap().server_info(), client.server_info());
         assert_eq!(client.server_info().version_suffix.as_deref(), Some("R2"));
         assert_eq!(old.server_info().version_suffix.as_deref(), Some("R1"));
+        assert_eq!(snapshot.read().as_ref().unwrap().server_info().api_key.as_deref(), Some("updated-public-key"));
+        assert_eq!(old.server_info().api_key.as_deref(), Some("previous-public-key"));
         assert_eq!(client.identity.server_info_peer_app_token, 2);
         assert!(pending.server_info.is_none());
         assert!(!poll_server_info(&mut client, &mut pending, &mut dispatcher));
@@ -1013,6 +1019,7 @@ mod tests {
         client.peer_app_token = 3;
         assert!(!poll_server_info(&mut client, &mut pending, &mut dispatcher));
         assert_eq!(client.server_info().version_suffix.as_deref(), Some("R1"));
+        assert_eq!(client.server_info().api_key.as_deref(), Some("previous-public-key"));
         let failed_uid = pending.server_info.as_ref().unwrap().request_uid;
         assert_ne!(old_uid, failed_uid);
         assert!(!client.pending_api.api_pending.contains(old_uid));
@@ -1040,6 +1047,7 @@ mod tests {
         assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
         assert_eq!(client.server_info().server_version, Some(771));
         assert_eq!(client.server_info().version_suffix, None);
+        assert_eq!(client.server_info().api_key, None);
         assert_eq!(client.identity.server_info_peer_app_token, 3);
     }
 

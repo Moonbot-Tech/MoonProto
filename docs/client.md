@@ -430,6 +430,12 @@ transfer payload limit, and Hyperliquid DEX tail). When a successful AuthCheck
 payload is malformed, `auth_check_ok` remains true, `auth_info` stays `None`,
 and an internal non-fatal parse note is recorded.
 
+`ServerInfo::api_key`, returned by `client.server_info()`, is the public exchange
+API key configured on the core (updated MoonBot 7.73 N9 builds). Read it without cloning through
+`snapshot.server_info().api_key`. The existing server-identity refresh replaces it
+after a core restart or reinitialization; no separate account refresh is needed.
+`None` means the core omitted the field; `Some("")` means the configured key is empty.
+
 If the first BaseCheck/AuthCheck block fails, init follows the MoonBot core
 startup retry path:
 wait 200 ms, send one more BaseCheck, then send AuthCheck again. Both must succeed:

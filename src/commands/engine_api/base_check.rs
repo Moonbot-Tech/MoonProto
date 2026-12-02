@@ -90,8 +90,8 @@ pub(crate) mod exchange_type_flags {
 ///
 /// `BaseCheck` is the first Engine API request in Init, so it carries server
 /// identity used by multi-server applications: bot id, exchange name, base
-/// currency, and protocol/version fields. Per-account fields are returned by
-/// `AuthCheck` instead.
+/// currency, protocol/version fields and the configured public exchange API key.
+/// Account IDs and other account metadata are returned by `AuthCheck`.
 ///
 /// Every field is optional for forward compatibility. Older servers may return
 /// an empty response; newer servers can append fields while older clients keep
@@ -138,6 +138,9 @@ pub struct ServerInfo {
     /// `Some("")` denotes a release build; `None` means the server did not report it.
     /// This is not the filename requested for a download or update.
     pub version_suffix: Option<String>,
+    /// Public exchange API key configured on the core. Refreshed with server identity.
+    /// `None` means the core omitted it; `Some("")` means the configured key is empty.
+    pub api_key: Option<String>,
 }
 
 impl ServerInfo {
@@ -243,7 +246,10 @@ pub(crate) fn parse_base_check_with_capabilities(data: &[u8]) -> (ServerInfo, u3
     info.version_suffix = read_string(data, &mut pos);
 
     let capabilities = if info.version_suffix.is_some() && data.len() - pos >= 4 {
-        u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap())
+        let capabilities = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+        pos += 4;
+        info.api_key = read_string(data, &mut pos);
+        capabilities
     } else {
         0
     };

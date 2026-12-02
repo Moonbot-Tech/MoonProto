@@ -1022,6 +1022,7 @@ fn snapshot_carries_session_identity_set_after_init() {
     let server = ServerInfo {
         bot_id: Some(777),
         base_currency_name: Some("BTC".to_string()),
+        api_key: Some("example-public-key".to_string()),
         ..ServerInfo::default()
     };
     let auth = AuthCheckResponse {
