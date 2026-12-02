@@ -84,7 +84,12 @@ does not delay `Ready`.
 
 ## Requesting Current Settings
 
-For UI code, use `client.settings().refresh()`. It queues a settings refresh
+Active Lib obtains current settings and the full portable config automatically
+after initialization and for each new session after a core restart or reconnect.
+Missing snapshots are requested every five seconds until successfully applied;
+each request stops once its snapshot arrives. No application recovery loop is needed.
+
+For an additional manual read, use `client.settings().refresh()`. It queues a settings refresh
 request and returns immediately. The server answers by sending a
 compact settings snapshot; Active Lib applies it, emits
 `Event::Settings(SettingsEvent::ClientSettingsUpdated)`, and stores the latest
@@ -490,10 +495,11 @@ The call returns a request UID. Match it to
 `SettingsEvent::CoreRestartResult { request_uid, error }`: a nonempty error explains
 a rejection; an empty error means the restart was accepted. This receipt can be
 lost when the core exits. Show a restarting state, keep the client connected, and
-wait for `LifecycleEvent::Connected { fresh: false }`, then request current settings
-until fresh state arrives (for example, once per second). Authorization can precede
-core initialization, so an early settings read can receive no response. Show the
-core as working once fresh state arrives. `ServerRestart` is optional:
+wait for reconnection and fresh settings events. Active Lib automatically recovers
+both the current settings and the full portable config for the new session.
+Authorization can precede core initialization; the library retries missing reads
+until valid snapshots arrive, then stops. Do not call `refresh()` to drive recovery.
+Show the core as working once fresh state arrives. `ServerRestart` is optional:
 a full reconnect can discard the old process token before seeing the new one.
 `Ready` is the first initialization event and does not repeat on every
 reconnection. Do not automatically resend the request after a timeout or connection

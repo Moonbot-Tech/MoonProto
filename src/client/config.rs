@@ -95,8 +95,10 @@ impl std::error::Error for TradeContextError {}
 /// reconnect in the same session restores fresh indexes only after a changed
 /// `PeerAppToken`, refreshes `UpdateMarketsList`, and restores registry
 /// subscriptions automatically. The initial post-init resync
-/// (orders, settings, balance, client strategy snapshot) is not repeated on
-/// reconnect.
+/// (orders, settings, balance, client strategy snapshot) is not repeated as a
+/// sequence on reconnect. Current settings and the full portable config are
+/// recovered automatically for each new transport session, retrying missing reads
+/// until the core responds. Applications do not drive this recovery.
 ///
 /// Applications should treat lifecycle events as UI/observability signals; they
 /// do not need to run init again to keep requested streams alive.

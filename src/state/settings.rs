@@ -55,6 +55,9 @@ pub struct SettingsState {
     client_settings_revision: u64,
     lev_manage_revision: u64,
     shared_config_revision: u64,
+    /// Transport session that supplied each successfully applied settings snapshot.
+    pub(crate) client_settings_server_token: u64,
+    pub(crate) shared_config_server_token: u64,
     /// Current market-runtime/passive-mode state, if received.
     pub runtime_state: Option<RuntimeStateCommand>,
     /// Last explicitly requested subscriber report, ready for display. `None` means not fetched.
@@ -199,10 +202,6 @@ impl SettingsState {
     fn next_update_revision(&mut self) -> u64 {
         self.update_revision = self.update_revision.wrapping_add(1).max(1);
         self.update_revision
-    }
-
-    pub(crate) fn shared_config_revision(&self) -> u64 {
-        self.shared_config_revision
     }
 
     pub(crate) fn build_shared_config(&self) -> Option<crate::shared_config::SharedConfig> {

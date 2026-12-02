@@ -388,7 +388,12 @@ impl EventDispatcher {
         while idx < out.len() {
             let remove_event = match &out[idx] {
                 Event::Settings(crate::state::SettingsEvent::ClientSettingsUpdated) => {
+                    self.settings.client_settings_server_token = ctx.server_token;
                     actions.push(ActiveAction::SendApplicationIdentity);
+                    false
+                }
+                Event::Settings(crate::state::SettingsEvent::SharedConfigUpdated) => {
+                    self.settings.shared_config_server_token = ctx.server_token;
                     false
                 }
                 #[cfg(any(test, feature = "diagnostics"))]

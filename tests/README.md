@@ -78,9 +78,9 @@ client isolation, session reset, and the encrypted check request.
 
 `core_management::fire_test_core_restart` targets a dedicated MoonBot 7.73 N10
 core and requires `allow_mutation=true`. It sends one restart request, checks
-addressed errors, then waits for reconnection and a fresh settings response.
-It repeats only the settings read once per second: transport authorization can
-return before the core accepts application requests. The restart is sent once.
+addressed errors, then waits for reconnection and both settings snapshots.
+It makes no settings requests: Active Lib must recover them automatically even
+when authorization returns before the core accepts application requests.
 It does not require `ServerRestart`, which a full reconnect may not emit.
 Run it separately from the full profile:
 
@@ -89,6 +89,10 @@ cargo test --release --features diagnostics --test fire_test core_management::fi
 ```
 
 ## Runtime / Protocol Unit Tests
+
+Settings-recovery regressions cover a slow core restart, missing or malformed
+replies, either snapshot arriving first, duplicate replies, session changes,
+independent clients, retained-state replacement and stopping reads after recovery.
 
 Application-identity regressions cover the ordinary settings/reply path,
 per-client IDs, UTF-8 comments, session replacement, repeated settings, the

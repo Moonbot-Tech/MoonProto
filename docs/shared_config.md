@@ -16,6 +16,8 @@ The runtime requests the full configuration in the background immediately
 after initialization. `LifecycleEvent::Ready` does not wait for this large
 snapshot. If no valid response has arrived, the runtime retries every five
 seconds without blocking market data, orders, or other initialization work.
+The same recovery runs automatically for each new session after a core restart
+or reconnect; a retained snapshot from the previous session does not stop it.
 
 Read the retained value from `snapshot().settings().shared_config` or react to
 `SettingsEvent::SharedConfigUpdated`. `build_shared_config()` returns

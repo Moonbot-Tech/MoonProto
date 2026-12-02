@@ -15,44 +15,44 @@ fn fire_test_core_restart() {
             .with_connect_timeout(cfg.connect_timeout),
     ).expect("restart: connect");
     let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
-    while !client.drain_lifecycle_events().iter().any(|event| matches!(event, LifecycleEvent::Ready)) {
+    let mut ready = false;
+    loop {
+        ready |= client.drain_lifecycle_events().iter().any(|event| matches!(event, LifecycleEvent::Ready));
+        if ready && client.snapshot().is_some_and(|s|
+            s.settings().client_settings.is_some() && s.settings().shared_config.is_some()) { break; }
         assert!(Instant::now() < deadline, "restart: initial core not ready");
         std::thread::sleep(PUMP_SLICE);
     }
     client.drain_events();
     let uid = client.settings().request_core_restart().unwrap();
     let deadline = Instant::now() + Duration::from_secs(240);
-    let (mut connected, mut settings) = (false, false);
-    let mut next_refresh = Instant::now();
+    let (mut connected, mut settings, mut shared_config) = (false, false, false);
     loop {
         let reconnected = client.drain_lifecycle_events().iter()
             .any(|event| matches!(event, LifecycleEvent::Connected { fresh: false }));
+        if reconnected {
+            connected = true;
+            settings = false;
+            shared_config = false;
+            println!("OK: core transport reconnected; waiting for automatic settings recovery");
+        }
         for event in client.drain_events() {
             match event {
                 Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) if request_uid == uid =>
                     assert!(error.is_empty(), "restart rejected: {error}"),
-                Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected && !reconnected => settings = true,
+                Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected => settings = true,
+                Event::Settings(SettingsEvent::SharedConfigUpdated) if connected => shared_config = true,
                 _ => {}
             }
         }
-        if reconnected {
-            connected = true;
-            settings = false;
-            next_refresh = Instant::now();
-            println!("OK: core transport reconnected; waiting for current settings");
-        }
-        if settings { break; }
-        assert!(Instant::now() < deadline, "restart: no working core after reconnect; connected={connected}");
-        if connected && Instant::now() >= next_refresh {
-            // Authorization can precede core initialization, which rejects early settings reads.
-            client.settings().refresh().unwrap();
-            next_refresh = Instant::now() + Duration::from_secs(1);
-        }
+        if settings && shared_config { break; }
+        assert!(Instant::now() < deadline,
+            "restart: automatic recovery timed out; connected={connected}, settings={settings}, shared_config={shared_config}");
         std::thread::sleep(PUMP_SLICE);
     }
     client.disconnect().unwrap();
     client.wait_finished().unwrap();
-    println!("OK: core reconnected and returned current settings after the restart request");
+    println!("OK: core reconnected and both settings snapshots recovered without application refresh requests");
 }
 
 pub(super) fn run_settings_snapshot_check(cfg: &FireConfig, keys: ImportedKeys) {

@@ -37,7 +37,7 @@ pub(super) fn runtime_loop(
     let mut startup = Some(RuntimeInitMachine::new(connect, &mut dispatcher));
     let startup_started_at = Instant::now();
     let mut dispatch_buffers = InlineDispatchBuffers::default();
-    let mut shared_config_refresh = SharedConfigRefresh::default();
+    let mut settings_refresh = SettingsRefresh::default();
     let mut startup_publisher = StartupStatusPublisher::new(startup_status);
     startup_publisher.publish(
         &client,
@@ -285,7 +285,7 @@ pub(super) fn runtime_loop(
             false,
         );
         if startup.is_none() {
-            shared_config_refresh.poll(&client, &dispatcher);
+            settings_refresh.poll(&client, &dispatcher);
             dispatcher.poll_settings_snapshot(&client);
         }
         #[cfg(any(test, feature = "diagnostics"))]
@@ -661,45 +661,35 @@ mod startup_status_tests {
     }
 }
 
-const SHARED_CONFIG_RETRY_MS: i64 = 5_000;
+const SETTINGS_RETRY_MS: i64 = 5_000;
 
 #[derive(Default)]
-struct SharedConfigRefresh {
-    observed_revision: u64,
-    received_server_token: u64,
+struct SettingsRefresh {
     requested_server_token: u64,
     last_request_ms: i64,
 }
 
-impl SharedConfigRefresh {
-    fn observe(&mut self, revision: u64, server_token: u64) {
-        if revision != 0 && revision != self.observed_revision {
-            self.observed_revision = revision;
-            self.received_server_token = server_token;
-        }
-    }
-
+impl SettingsRefresh {
     fn request_due(&self, server_token: u64, now_ms: i64) -> bool {
-        server_token != 0
-            && self.received_server_token != server_token
-            && (self.requested_server_token != server_token
-                || (now_ms - self.last_request_ms).abs() >= SHARED_CONFIG_RETRY_MS)
-    }
-
-    fn mark_requested(&mut self, server_token: u64, now_ms: i64) {
-        self.requested_server_token = server_token;
-        self.last_request_ms = now_ms;
+        self.requested_server_token != server_token
+            || (now_ms - self.last_request_ms).abs() >= SETTINGS_RETRY_MS
     }
 
     fn poll(&mut self, client: &Client, dispatcher: &crate::events::EventDispatcher) {
-        self.observe(
-            dispatcher.settings.shared_config_revision(),
-            client.server_token,
-        );
+        if !client.authorized || client.server_token == 0 {
+            return;
+        }
+        let need_client_settings = dispatcher.settings.client_settings_server_token != client.server_token;
+        let need_shared_config = dispatcher.settings.shared_config_server_token != client.server_token;
+        if !need_client_settings && !need_shared_config {
+            return;
+        }
         let now_ms = client.now_ms();
         if self.request_due(client.server_token, now_ms) {
-            client.ui_shared_config_request();
-            self.mark_requested(client.server_token, now_ms);
+            if need_client_settings { client.ui_settings_request(); }
+            if need_shared_config { client.ui_shared_config_request(); }
+            self.requested_server_token = client.server_token;
+            self.last_request_ms = now_ms;
         }
     }
 }
@@ -803,6 +793,8 @@ mod strategy_refresh_tests;
 mod moon_streamer_tests;
 #[cfg(test)]
 mod extreme_memory_tests;
+#[cfg(test)]
+mod settings_refresh_tests;
 
 #[cfg(test)]
 mod tests {
@@ -817,28 +809,6 @@ mod tests {
         OrderImage, OrderWorkerStatus, StopSettings, TradeCommand, ORDER_SECTION_ALL_MASK,
     };
     use crate::state::ExchangeKind;
-
-    #[test]
-    fn shared_config_refresh_is_immediate_then_retries_every_five_seconds() {
-        let mut refresh = SharedConfigRefresh::default();
-        let token = 0x1234;
-
-        assert!(refresh.request_due(token, 1_000));
-        refresh.mark_requested(token, 1_000);
-        assert!(!refresh.request_due(token, 5_999));
-        assert!(refresh.request_due(token, 6_000));
-    }
-
-    #[test]
-    fn shared_config_refresh_is_level_triggered_by_server_token() {
-        let mut refresh = SharedConfigRefresh::default();
-        refresh.observe(1, 0x1111);
-        assert!(!refresh.request_due(0x1111, 10_000));
-        assert!(refresh.request_due(0x2222, 10_000));
-
-        refresh.observe(2, 0x2222);
-        assert!(!refresh.request_due(0x2222, 10_000));
-    }
 
     pub(super) fn dummy_cfg() -> ClientConfig {
         ClientConfig {
