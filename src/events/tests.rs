@@ -6,6 +6,7 @@ mod services;
 mod strategy_refresh;
 mod moon_streamer;
 mod compact_markets;
+mod client_identity_restart;
 mod trade_time;
 mod n2_controls;
 use crate::commands::arb::build_arb_prices;
@@ -3529,6 +3530,7 @@ fn dummy_client_cfg() -> crate::client::ClientConfig {
         mac_key: [0; 16],
         transport_mode: crate::client::TransportMode::V0,
         client_id: 0,
+        application: Default::default(),
         ntp_host: None,
         refresh: crate::client::RefreshConfig {
             update_markets_every: None,

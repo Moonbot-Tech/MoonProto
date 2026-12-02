@@ -833,6 +833,8 @@ pub(crate) const UI_COMMANDS: &[CommandDescriptor] = &[
     cmd_desc!(Command::UI, 66, "TVpsLinuxUpdateState", base = Base, priority = Sliced, direction = Inbound),
     cmd_desc!(Command::UI, 67, "TTestUpdateStateCommand", base = Base, priority = Sliced, direction = Inbound),
     cmd_desc!(Command::UI, 68, "TTestUpdateRequest", base = Base, priority = High, direction = Outbound),
+    cmd_desc!(Command::UI, 69, "TClientApplicationCommand", base = Base, priority = Sliced, retries = Some(10),
+        unique = UK_NONE, ukey = UKeyRule::None, direction = Outbound),
     // 51/52 are retired shutdown/export commands. Never reuse them for snapshots.
     cmd_desc!(Command::UI, 53, "TVpsArchiveRequest", base = Base, priority = High, direction = Outbound),
     cmd_desc!(Command::UI, 54, "TVpsArchiveReply", base = Base, priority = Sliced, direction = Inbound),
@@ -1174,7 +1176,7 @@ mod tests {
     #[test]
     fn descriptor_map_covers_known_typed_domains() {
         assert_eq!(ORDER_COMMANDS.len(), 29);
-        assert_eq!(UI_COMMANDS.len(), 65);
+        assert_eq!(UI_COMMANDS.len(), 66);
         assert_eq!(STRAT_COMMANDS.len(), 11);
         assert_eq!(BALANCE_COMMANDS.len(), 11);
         assert_eq!(API_COMMANDS.len(), 7);

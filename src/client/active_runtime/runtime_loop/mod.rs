@@ -844,6 +844,7 @@ mod tests {
             mac_key: [0; 16],
             transport_mode: TransportMode::V0,
             client_id: 0,
+            application: Default::default(),
             ntp_host: None,
             refresh: RefreshConfig {
                 update_markets_every: None,

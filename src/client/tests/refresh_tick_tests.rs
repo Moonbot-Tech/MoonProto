@@ -8,6 +8,7 @@ fn dummy_cfg(refresh: RefreshConfig) -> ClientConfig {
         mac_key: [0; 16],
         transport_mode: TransportMode::V0,
         client_id: 0,
+        application: Default::default(),
         ntp_host: None,
         refresh,
         market_history: crate::state::MarketHistorySizing::default(),

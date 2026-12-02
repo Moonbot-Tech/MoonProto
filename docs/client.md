@@ -50,6 +50,7 @@ if let Some(network) = info.network {
 
 - `transport_mode = TransportMode::V0`;
 - random `client_id`;
+- a stable generic `application` label (`MoonProto SDK application`);
 - `ntp_host = Some("pool.ntp.org")` and uses one shared NTP syncer per process;
 - `refresh = RefreshConfig::default()` (`UpdateMarketsList` every 2 seconds and
   `CheckBinanceTags` every 60 seconds after Init).
@@ -81,6 +82,31 @@ let cfg = ClientConfig::new(host, port, master_key, mac_key)
 ```
 
 Struct literals are still supported for full control.
+
+### Application identity
+
+Please identify each product built on this SDK with its own random, nonzero
+`u64` and a short description. Generate the number **once**, keep it in the
+application's source, and reuse it across installations, versions and connections:
+
+```rust
+let cfg = ClientConfig::new(host, port, master_key, mac_key)
+    .with_application(MY_APPLICATION_ID, "My trading application");
+```
+
+The SDK reports this label automatically when it receives the core's settings,
+including at startup and after reconnection. It uses an ordinary application
+message with the transport's retry budget of ten; delivery is best effort.
+Until it arrives, the core has no reported product for that connection.
+MoonBot 7.73 N10 records the label on the connection. This identifies the
+application, not the user or machine; it is self-declared metadata, not a password
+or proof of authenticity. The transport `client_id` remains independently random.
+Keep the comment brief and free of personal data.
+
+The generic default is `A2826717CAB9E37E` / `MoonProto SDK application`.
+Independent applications should generate their own ID. Zero means unspecified.
+When passing an ID through JSON/JavaScript, preserve it as a hexadecimal string;
+a JavaScript `Number` cannot represent every `u64` exactly.
 
 NTP follows the MoonBot core's process-global model: all clients share one corrected time
 offset and one background syncer. Use the same `ntp_host` for every client in a

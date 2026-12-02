@@ -11,6 +11,11 @@ impl Client {
                 continue;
             }
             match action {
+                crate::events::ActiveAction::SendApplicationIdentity => {
+                    let application = &self.cfg.application;
+                    self.send_typed_domain_cmd(crate::commands::ui::build_client_application(
+                        rand::random(), application.id, &application.comment), Command::UI);
+                }
                 crate::events::ActiveAction::RequestMarketsList => {
                     self.send_api_request(&crate::commands::engine_request::get_markets_list());
                 }

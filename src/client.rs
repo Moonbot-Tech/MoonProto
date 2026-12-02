@@ -93,7 +93,7 @@ pub use active_runtime::{
 pub(crate) use candles::MergedCandles;
 pub(crate) use clock::set_ntp_offset;
 pub(crate) use config::{AuthStatus, LifecycleFn};
-pub use config::{ClientConfig, LifecycleEvent, RefreshConfig, TradeContextError, TransportMode};
+pub use config::{ClientApplication, ClientConfig, LifecycleEvent, RefreshConfig, TradeContextError, TransportMode};
 #[cfg(any(test, feature = "diagnostics"))]
 #[doc(hidden)]
 pub use diagnostics::ERR_EMU_RATE;

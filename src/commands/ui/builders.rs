@@ -2,6 +2,14 @@
 
 use super::*;
 
+pub(crate) fn build_client_application(uid: u64, id: u64, comment: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(21 + comment.len());
+    write_header(&mut out, 69, uid);
+    out.extend_from_slice(&id.to_le_bytes());
+    write_string(&mut out, comment);
+    out
+}
+
 /// Build CmdId=1 `TClientSettingsCommand`. The version is written as `CURRENT_PROTO_CMD_VER` (v4),
 /// so BuyIceberg/SellIceberg/SignOrders **always** go on the wire.
 #[doc(hidden)]

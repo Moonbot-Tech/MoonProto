@@ -14,6 +14,7 @@ fn dummy_client() -> Client {
         mac_key: [0; 16],
         transport_mode: TransportMode::V0,
         client_id: 0,
+        application: Default::default(),
         ntp_host: None,
         refresh: RefreshConfig {
             update_markets_every: None,
@@ -472,7 +473,7 @@ fn first_fine_before_init_does_not_send_engine_api_or_restore_subscriptions() {
     let (sliced, high, low) = client.take_send_queues_for_test();
     assert!(
         sliced.is_empty() && high.is_empty() && low.is_empty(),
-        "first Fine must not restore; restore starts only after a completed Init session",
+        "first Fine must not send application commands before initialization",
     );
 }
 

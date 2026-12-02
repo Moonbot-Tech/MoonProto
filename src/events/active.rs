@@ -67,6 +67,7 @@ impl ActiveDispatchContext {
 }
 
 pub(crate) enum ActiveAction {
+    SendApplicationIdentity,
     RequestMarketsList,
     RequestUpdateMarketsList,
     RequestStrategySchema,
@@ -386,6 +387,10 @@ impl EventDispatcher {
         let mut idx = start_len;
         while idx < out.len() {
             let remove_event = match &out[idx] {
+                Event::Settings(crate::state::SettingsEvent::ClientSettingsUpdated) => {
+                    actions.push(ActiveAction::SendApplicationIdentity);
+                    false
+                }
                 #[cfg(any(test, feature = "diagnostics"))]
                 Event::OrderBook(OrderBookEvent::RequestFullNeeded { .. }) => true,
                 #[cfg(any(test, feature = "diagnostics"))]

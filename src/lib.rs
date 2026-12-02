@@ -168,7 +168,7 @@ mod transport;
 #[doc(hidden)]
 pub use client::ProtocolMetricsSnapshot;
 pub use client::{
-    ActiveSubscriptions, ClientConfig, ClosePositionParams, CoinCardCandlesTicket, ConnectConfig,
+    ActiveSubscriptions, ClientApplication, ClientConfig, ClosePositionParams, CoinCardCandlesTicket, ConnectConfig,
     ConnectError, EngineActionTicket, InitConfig, InitError, InitStep, InitStepSet,
     InitialStrategies, LifecycleEvent, LiveCandleSubscription, MoonAccount, MoonBalances,
     MoonCandles, MoonChartAlerts, MoonChartText, MoonClient, MoonClientError, MoonClientEvent,

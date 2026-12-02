@@ -310,6 +310,8 @@ pub struct ClientConfig {
     /// Client id sent in transport headers. `ClientConfig::new` generates it
     /// randomly; override only for deterministic tools/tests.
     pub client_id: u64,
+    /// Stable application identity, shared by all installations and versions of that application.
+    pub application: ClientApplication,
     /// If `Some(host)`, `Client::new` acquires the process-level NTP syncer that
     /// updates `GlobalMPTimeOffset` about every 500 ms in the background. All
     /// clients in one process share the same corrected-time worker and global
@@ -360,6 +362,7 @@ impl ClientConfig {
             mac_key,
             transport_mode: TransportMode::V0,
             client_id: rand::random(),
+            application: ClientApplication::default(),
             ntp_host: Some("pool.ntp.org".to_string()),
             refresh: RefreshConfig::default(),
             market_history: MarketHistorySizing::default(),
@@ -395,6 +398,13 @@ impl ClientConfig {
     /// Override the random client id. Useful for deterministic tests and tools.
     pub fn with_client_id(mut self, client_id: u64) -> Self {
         self.client_id = client_id;
+        self
+    }
+
+    /// Identify your application to the core. Generate a nonzero ID once and keep it stable.
+    /// The comment is a short product description, not a user or machine identifier.
+    pub fn with_application(mut self, id: u64, comment: impl Into<String>) -> Self {
+        self.application = ClientApplication { id, comment: comment.into() };
         self
     }
 
@@ -440,10 +450,25 @@ impl std::fmt::Debug for ClientConfig {
             .field("mac_key", &"<REDACTED>")
             .field("transport_mode", &self.transport_mode)
             .field("client_id", &format_args!("{:#x}", self.client_id))
+            .field("application", &self.application)
             .field("ntp_host", &self.ntp_host)
             .field("refresh", &self.refresh)
             .field("market_history", &self.market_history)
             .field("allow_trade_aggregation", &self.allow_trade_aggregation)
             .finish()
+    }
+}
+
+/// Application label reported to the core independently of the transport client ID.
+/// This is a self-declared label, not an authentication credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientApplication {
+    pub id: u64,
+    pub comment: String,
+}
+
+impl Default for ClientApplication {
+    fn default() -> Self {
+        Self { id: 0xA282_6717_CAB9_E37E, comment: "MoonProto SDK application".into() }
     }
 }

@@ -78,6 +78,7 @@ pub use builders::build_chart_text_snapshot_for_test;
 #[cfg(test)]
 pub(crate) use builders::build_new_market_notify;
 pub(crate) use builders::{
+    build_client_application,
     build_linux_update, build_core_update, build_check_test_update, build_settings_snapshot_request, build_moon_stream, build_cancel_all_exchange_buys,
     build_alert_object, build_alert_snapshot_request, build_arb_activate_notify, build_auto_detect,
     build_chart_text_state, build_client_settings, build_emu_trades,
