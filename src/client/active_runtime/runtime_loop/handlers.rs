@@ -21,7 +21,7 @@ pub(super) fn engine_pending_deadline() -> Instant {
 pub(super) fn drain_commands(
     client: &mut Client,
     dispatcher: &mut crate::events::EventDispatcher,
-    rx: &mpsc::Receiver<RuntimeCommand>,
+    rx: &RuntimeReceiver,
     pending: &mut RuntimePending,
 ) -> (bool, bool) {
     let mut changed = false;
@@ -39,7 +39,7 @@ pub(super) fn drain_commands(
 }
 
 pub(super) fn drain_commands_during_startup(
-    rx: &mpsc::Receiver<RuntimeCommand>,
+    rx: &RuntimeReceiver,
     deferred: &mut VecDeque<RuntimeCommand>,
 ) -> (bool, bool) {
     loop {
@@ -62,7 +62,7 @@ pub(super) fn drain_commands_during_startup(
 pub(super) fn drain_deferred_and_live_commands(
     client: &mut Client,
     dispatcher: &mut crate::events::EventDispatcher,
-    rx: &mpsc::Receiver<RuntimeCommand>,
+    rx: &RuntimeReceiver,
     pending: &mut RuntimePending,
     deferred: &mut VecDeque<RuntimeCommand>,
 ) -> (bool, bool) {
@@ -114,11 +114,11 @@ pub(super) fn handle_command(
                 reject_stop_loss(uid, price, reply);
                 return false;
             }
-            let Some(payload) = dispatcher.orders.begin_stop_loss(uid, price, reply, Instant::now()) else { return false };
-            if !client.send_order_command_payload(payload) {
+            let Some((action_id, payload)) = dispatcher.orders.begin_stop_loss(uid, price, reply, Instant::now()) else { return false };
+            if !client.send_order_command_at(action_id, payload) {
                 dispatcher.orders.finish_stop_loss(uid, crate::StopLossOutcome::Unknown("stop command could not be dispatched"));
             }
-            true
+            false
         }
         RuntimeCommand::StrategyHistory { request, reply } => {
             dispatcher.strategy_history.begin(request, reply, Instant::now());
@@ -997,6 +997,14 @@ fn queue_order_action_rejected(
     }
 }
 
+fn current_trade_market(dispatcher: &crate::events::EventDispatcher, name: &str, selected: Option<&crate::state::MarketHandle>) -> bool {
+    let current = dispatcher.markets.get(name);
+    let valid = current.as_ref().is_some_and(|market| market.with(|m| m.is_btc_market)
+        && selected.is_none_or(|old| old.same_object(market)));
+    if !valid { log::warn!(target: "moonproto::active_runtime", "trade intent rejected: market {name} is no longer current"); }
+    valid
+}
+
 pub(super) fn handle_trade_action(
     client: &mut Client,
     dispatcher: &mut crate::events::EventDispatcher,
@@ -1007,6 +1015,7 @@ pub(super) fn handle_trade_action(
             params,
             request_uid,
         } => {
+            if !current_trade_market(dispatcher, &params.market, params.selected_market.as_ref()) { return Ok(false); }
             client.new_order(
                 request_uid,
                 &params.market,
@@ -1028,6 +1037,7 @@ pub(super) fn handle_trade_action(
             params,
             request_uid,
         } => {
+            if !current_trade_market(dispatcher, &params.market, params.selected_market.as_ref()) { return Ok(false); }
             client.new_pending_order(
                 request_uid,
                 &params.market,

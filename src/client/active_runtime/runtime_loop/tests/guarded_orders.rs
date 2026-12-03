@@ -25,7 +25,7 @@ fn guarded_cancel_never_joins_the_startup_deferred_queue() {
     seed_runtime_order(&mut dispatcher, 7, OrderWorkerStatus::BuySet, 1);
     let guard = dispatcher.orders().get(7).unwrap().guard();
     let (reply, receipt) = mpsc::channel();
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = runtime_channel();
     tx.send(RuntimeCommand::GuardedOrder { guard, action:GuardedOrderAction::Cancel, reply }).unwrap();
     let mut deferred = VecDeque::new();
     assert_eq!(drain_commands_during_startup(&rx, &mut deferred), (false, false));

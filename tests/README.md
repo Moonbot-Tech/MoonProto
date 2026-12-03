@@ -1,5 +1,22 @@
 # MoonProto Tests
 
+## N11 Currency and Stop Confirmation Gates
+
+Full FireTest requires saved strategy-edit history and an addressed stop-loss
+receipt from the core. An ordinary order update cannot confirm `set_stop_loss()`.
+The deterministic tests include a lost request followed by delayed matching stop
+updates, supersession, disconnect, and the same byte fixture produced on Windows
+and Linux.
+
+On a separate spot test core with emulation enabled, run
+`spot_currency::fire_test_spot_currency_switch` in `fire_test` explicitly with
+`--ignored --exact --nocapture --test-threads=1`. It checks an unchanged currency,
+refusal while a test BUY is active, USDT to USDC and back, automatic restoration
+of two clients, a late client, fresh settings/catalogue, and rejection of an old
+chart's order. It cancels its own virtual BUY and restores USDT. Use the private
+`MOONPROTO_FIRETEST_CONFIG` for that instance; the full futures profile uses its
+own separate configuration.
+
 The test suite is split by the layer it protects. Do not treat all tests as
 application examples: some are intentionally low-level protocol guards.
 

@@ -124,8 +124,15 @@ pub enum LifecycleEvent {
         /// reconnects in the same client session use `false`.
         fresh: bool,
     },
-    /// The one-time Init sequence completed and Active Lib state is ready.
+    /// Initialization of the current market completed and Active Lib state is ready.
     Ready,
+    /// The same connection target selected another exchange, quote currency, DEX or prediction mode.
+    /// Discard old chart selections. The library initializes a fresh market universe
+    /// automatically and publishes a new `Ready` with its replacement snapshot.
+    MarketChanged {
+        previous: std::sync::Arc<crate::commands::engine_api::ServerInfo>,
+        current: std::sync::Arc<crate::commands::engine_api::ServerInfo>,
+    },
     /// One mandatory Init step completed inside `MoonClient`.
     ///
     /// This is progress/diagnostic information for UI status bars and FireTest

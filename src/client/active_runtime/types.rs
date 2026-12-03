@@ -632,6 +632,8 @@ impl OrderSide {
 }
 
 /// User-facing parameters for opening a new order.
+/// Construct with `new` or `for_market`; the latter retains the selected object's
+/// identity so a delayed chart action cannot trade after a market switch.
 #[derive(Debug, Clone)]
 pub struct NewOrderParams {
     pub market: String,
@@ -652,6 +654,7 @@ pub struct NewOrderParams {
     /// `None` keeps core/strategy defaults; `Some(StopSettings::disabled())`
     /// explicitly disables them. Requires a core with initial-stop support.
     pub stops: Option<crate::commands::trade::StopSettings>,
+    pub(super) selected_market: Option<crate::state::MarketHandle>,
 }
 
 impl NewOrderParams {
@@ -665,6 +668,7 @@ impl NewOrderParams {
             planned_sell_price: 0.0,
             use_market_stop: false,
             stops: None,
+            selected_market: None,
         }
     }
 
@@ -679,7 +683,9 @@ impl NewOrderParams {
         price: f64,
         size: f64,
     ) -> Self {
-        Self::new(market.name(), side, price, size)
+        let mut params = Self::new(market.name(), side, price, size);
+        params.selected_market = Some(market.clone());
+        params
     }
 
     pub fn with_strategy_id(mut self, strategy_id: u64) -> Self {
@@ -705,6 +711,7 @@ impl NewOrderParams {
 }
 
 /// Parameters for placing a pending order in the core.
+/// Construct with `new` or `for_market`, which also guards the selected market identity.
 ///
 /// `trigger_price` is the condition watched by the core, not the final
 /// exchange-order price. When it fires, the core applies its configured
@@ -732,6 +739,7 @@ pub struct PendingOrderParams {
     /// explicitly disables them. Requires a core with initial-stop support.
     /// A strategy candidate applies its own stops when the pending triggers.
     pub stops: Option<crate::commands::trade::StopSettings>,
+    pub(super) selected_market: Option<crate::state::MarketHandle>,
 }
 
 impl PendingOrderParams {
@@ -745,6 +753,7 @@ impl PendingOrderParams {
             planned_sell_price: 0.0,
             use_market_stop: false,
             stops: None,
+            selected_market: None,
         }
     }
 
@@ -754,7 +763,9 @@ impl PendingOrderParams {
         trigger_price: f64,
         size: f64,
     ) -> Self {
-        Self::new(market.name(), side, trigger_price, size)
+        let mut params = Self::new(market.name(), side, trigger_price, size);
+        params.selected_market = Some(market.clone());
+        params
     }
 
     /// Attach this strategy candidate when the pending trigger fires.

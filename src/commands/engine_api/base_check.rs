@@ -141,9 +141,18 @@ pub struct ServerInfo {
     /// Public exchange API key configured on the core. Refreshed with server identity.
     /// `None` means the core omitted it; `Some("")` means the configured key is empty.
     pub api_key: Option<String>,
+    /// Spot quote currencies currently offered by this core. `None` means unsupported;
+    /// an empty list means switching is unavailable for this account or exchange.
+    pub spot_currencies: Option<Vec<BaseCurrency>>,
 }
 
 impl ServerInfo {
+    pub(crate) fn same_market(&self, other: &Self) -> bool {
+        self.exchange_code == other.exchange_code && self.base_currency_code == other.base_currency_code
+            && self.dex_name.as_deref().unwrap_or("") == other.dex_name.as_deref().unwrap_or("")
+            && self.supports(ExchangeTypeMask::PREDICT) == other.supports(ExchangeTypeMask::PREDICT)
+    }
+
     /// `true` when the server reported at least its stable identity id.
     pub fn has_identity(&self) -> bool {
         self.bot_id.is_some()
@@ -249,6 +258,11 @@ pub(crate) fn parse_base_check_with_capabilities(data: &[u8]) -> (ServerInfo, u3
         let capabilities = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
         pos += 4;
         info.api_key = read_string(data, &mut pos);
+        if info.api_key.is_some() && data.len() - pos >= 4 {
+            let mask = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+            info.spot_currencies = Some((0..32).filter(|bit| mask & (1 << bit) != 0)
+                .map(BaseCurrency::from_byte).collect());
+        }
         capabilities
     } else {
         0

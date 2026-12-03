@@ -449,7 +449,6 @@ impl OrderState {
             (applied_mask, exact)
         };
 
-        self.observe_stop_loss(order_id, applied_mask);
         let should_attach = !self.read.map.contains_key(&order_id)
             && self
                 .mirrors

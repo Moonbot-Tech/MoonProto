@@ -474,6 +474,7 @@ mod base_check_tests {
             moonproto_version: Some(3),
             version_suffix: Some("R2".to_string()),
             api_key: Some("example-public-key".to_string()),
+            spot_currencies: None,
         };
         let payload = encode_full(&original);
         let parsed = parse_base_check_response(&payload);
@@ -499,6 +500,7 @@ mod base_check_tests {
             moonproto_version: Some(3),
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
 
         let payload = encode_full(&original);
@@ -524,6 +526,7 @@ mod base_check_tests {
             moonproto_version: Some(3),
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
         let payload = encode_full(&original);
         let parsed = parse_base_check_response(&payload);
@@ -577,6 +580,7 @@ mod base_check_tests {
             moonproto_version: None,
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
         let mut payload = encode_full(&info_partial);
         // Append a truncated 2 bytes instead of the full 4 for server_version.
@@ -604,6 +608,7 @@ mod base_check_tests {
             moonproto_version: None,
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
         let payload = encode_full(&info_partial);
         let parsed = parse_base_check_response(&payload);
@@ -627,6 +632,7 @@ mod base_check_tests {
             moonproto_version: Some(3),
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
         let parsed = parse_base_check_response(&encode_full(&info));
         assert!(parsed.supports(exchange_type_flags::PREDICT));
@@ -658,6 +664,7 @@ mod base_check_tests {
             moonproto_version: Some(3),
             version_suffix: None,
             api_key: None,
+            spot_currencies: None,
         };
         let old_payload = encode_full(&info);
         assert_eq!(parse_base_check_response(&old_payload), info);
@@ -686,7 +693,12 @@ mod base_check_tests {
                 let mut expected = info.clone();
                 expected.api_key = Some(key.into());
                 assert_eq!(super::parse_base_check_with_capabilities(&with_key), (expected.clone(), 1));
+                let before_mask = with_key.len();
                 with_key.extend_from_slice(&42u32.to_le_bytes());
+                for len in before_mask..with_key.len() {
+                    assert_eq!(super::parse_base_check_with_capabilities(&with_key[..len]), (expected.clone(), 1));
+                }
+                expected.spot_currencies = Some(vec![BaseCurrency::USDT, BaseCurrency::BNB, BaseCurrency::TUSD]);
                 assert_eq!(super::parse_base_check_with_capabilities(&with_key), (expected, 1));
             }
             payload.extend_from_slice(&[1, 2, 3]); // Future tail does not change known fields.

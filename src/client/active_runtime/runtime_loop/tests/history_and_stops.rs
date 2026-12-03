@@ -57,7 +57,7 @@ fn stop_change_is_rechecked_after_queueing_and_never_deferred_until_ready() {
     assert!(matches!(rx.try_recv().unwrap().outcome, crate::StopLossOutcome::Rejected(_)));
     assert!(client.take_send_queues_for_test().1.is_empty());
 
-    let (tx, commands) = mpsc::channel();
+    let (tx, commands) = runtime_channel();
     let (reply, rx) = mpsc::channel();
     tx.send(RuntimeCommand::StopLoss { uid: 7, price: 95.0, reply }).unwrap();
     let mut deferred = VecDeque::new();
@@ -74,15 +74,14 @@ fn stop_dispatch_does_not_confirm_itself_and_token_change_interrupts_the_receipt
     receive_history(&client, &mut dispatcher, 999, true); // Establish dispatch session identity.
     seed_runtime_order(&mut dispatcher, 7, OrderWorkerStatus::SellSet, 1);
     let (reply, rx) = mpsc::channel();
-    assert!(handle_command(&mut client, &mut dispatcher, RuntimeCommand::StopLoss { uid: 7, price: 95.0, reply },
+    assert!(!handle_command(&mut client, &mut dispatcher, RuntimeCommand::StopLoss { uid: 7, price: 95.0, reply },
         &mut RuntimePending::default()));
     let (sliced, high, low) = client.take_send_queues_for_test();
     assert!(sliced.is_empty() && low.is_empty());
     assert_eq!(high.len(), 1);
     assert!(high[0].encrypted);
     assert!(matches!(TradeCommand::parse(&high[0].data), Some(TradeCommand::OrderCommand(command))
-        if matches!(command.payload, crate::commands::trade::OrderCommandPayload::Stops { order_id: 7, stops }
-            if stops.stop_loss_enabled() && stops.stop_loss_fixed() && stops.stop_loss_level() == 95.0)));
+        if matches!(command.payload, crate::commands::trade::OrderCommandPayload::StopLoss { order_id: 7, price: 95.0 })));
     assert!(rx.try_recv().is_err());
     client.testing_set_server_token(13);
     receive_history(&client, &mut dispatcher, 999, true);
@@ -97,14 +96,14 @@ fn runtime_shutdown_preserves_the_stop_operation_details() {
     seed_runtime_order(&mut dispatcher, 7, OrderWorkerStatus::SellSet, 1);
     let (reply, rx) = mpsc::channel();
     assert!(dispatcher.orders.begin_stop_loss(7, 95.0, reply, Instant::now()).is_some());
-    let (commands, inbox) = mpsc::channel();
+    let (commands, inbox) = runtime_channel();
     commands.send(RuntimeCommand::Stop).unwrap();
     let (sink, _) = MoonEventSink::queue();
     runtime_loop(client, dispatcher, &inbox, sink, Arc::new(RwLock::new(None)),
-        Arc::new(RwLock::new(StartupStatus::default())), ConnectConfig::default(), None, &mut VecDeque::new());
+        Arc::new(RwLock::new(StartupStatus::default())), ConnectConfig::default(), None, &mut VecDeque::new(), false);
     let result = rx.try_recv().unwrap();
     assert_eq!(result.order_uid, 7);
-    assert!(result.previous.is_some());
+    assert!(result.previous.is_none());
     assert_eq!(result.requested_price, 95.0);
     assert!(matches!(result.outcome, crate::StopLossOutcome::Unknown(_)));
 }

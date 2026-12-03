@@ -1,4 +1,4 @@
-//! Absolute stop-loss changes confirmed by received canonical stop sections.
+//! Absolute stop-loss changes confirmed by the core receipt for this exact action.
 
 use super::*;
 use std::sync::mpsc;
@@ -8,11 +8,11 @@ const CONFIRM_TIMEOUT: Duration = Duration::from_millis(crate::api_pending::DEFA
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopLossOutcome {
-    /// A fresh core stop-settings section reported the requested enabled, fixed-price stop.
+    /// The core acknowledged this exact action and returned its previous settings.
     Applied,
-    /// The core's retained settings already matched; no command was sent.
+    /// The core acknowledged the action; its previous settings already matched.
     Unchanged,
-    /// Nothing was dispatched.
+    /// Local validation or the core refused the operation.
     Rejected(&'static str),
     /// The change may have reached the core. Never automatically resubmit it.
     Unknown(&'static str),
@@ -22,7 +22,8 @@ pub enum StopLossOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopLossResult {
     pub order_uid: u64,
-    /// The last received core settings at dispatch; absent when the order/settings were unavailable.
+    /// Core settings immediately before this action, returned in its matching receipt.
+    /// Absent if the core did not acknowledge applying this action.
     pub previous: Option<StopSettings>,
     pub requested_price: f64,
     pub outcome: StopLossOutcome,
@@ -48,6 +49,7 @@ impl StopLossTicket {
 
 #[derive(Debug)]
 pub(super) struct PendingStopLoss {
+    action_id: u64,
     result: StopLossResult,
     reply: mpsc::Sender<StopLossResult>,
     deadline: Instant,
@@ -71,13 +73,12 @@ impl OrderState {
         price: f64,
         reply: mpsc::Sender<StopLossResult>,
         now: Instant,
-    ) -> Option<OrderCommandPayload> {
-        let previous = self.mirrors.get(&uid)
-            .filter(|mirror| mirror.seen_rev[OSEC_STOPS] != 0)
-            .map(|mirror| mirror.state.stops());
+    ) -> Option<(u64, OrderCommandPayload)> {
+        let action_id = crate::commands::trade::next_order_action_id();
         let pending = PendingStopLoss {
-            result: StopLossResult { order_uid: uid, previous, requested_price: price,
-                outcome: StopLossOutcome::Unknown("awaiting core stop settings") },
+            action_id,
+            result: StopLossResult { order_uid: uid, previous: None, requested_price: price,
+                outcome: StopLossOutcome::Unknown("awaiting core stop receipt") },
             reply, deadline: now + CONFIRM_TIMEOUT,
         };
         let Some(order) = self.read.map.get(&uid) else {
@@ -89,25 +90,13 @@ impl OrderState {
             pending.finish(StopLossOutcome::Rejected("order is not an open position"));
             return None;
         }
-        let Some(previous) = previous else {
-            pending.finish(StopLossOutcome::Rejected("core stop settings have not arrived"));
-            return None;
-        };
         if !price.is_finite() || price <= 0.0 {
             pending.finish(StopLossOutcome::Rejected("stop price must be finite and positive"));
             return None;
         }
-        // Preserve any newer local settings intent as well as every non-SL field. The result
-        // records the canonical previous stop, never the optimistic projection as a core fact.
-        let requested = order.stops.with_stop_loss_fixed(price, order.stops.sl_spread);
-        if !self.stop_loss_requests.contains_key(&uid) && order.stops == previous && matches_price(&previous, price) {
-            pending.finish(StopLossOutcome::Unchanged);
-            return None;
-        }
         self.finish_stop_loss(uid, StopLossOutcome::Unknown("superseded by a newer local stop request"));
-        self.order_mut(uid).expect("checked order").stops = requested;
         self.stop_loss_requests.insert(uid, pending);
-        Some(OrderCommandPayload::Stops { order_id: uid, stops: requested })
+        Some((action_id, OrderCommandPayload::StopLoss { order_id: uid, price }))
     }
 
     pub(crate) fn finish_stop_loss(&mut self, uid: u64, outcome: StopLossOutcome) {
@@ -129,15 +118,16 @@ impl OrderState {
         });
     }
 
-    /// Called only for successfully merged wire sections, never catalog reconciliation or local edits.
-    pub(super) fn observe_stop_loss(&mut self, uid: u64, applied_mask: u16) {
-        let Some(pending) = self.stop_loss_requests.get(&uid) else { return };
-        let Some(mirror) = self.mirrors.get(&uid) else { return };
-        if applied_mask & (1 << OSEC_STOPS) != 0 && matches_price(&mirror.state.stops(), pending.result.requested_price) {
-            self.finish_stop_loss(uid, StopLossOutcome::Applied);
-        } else if mirror.state.is_terminal() {
-            self.finish_stop_loss(uid, StopLossOutcome::Unknown("order closed before confirmation"));
-        }
+    pub(crate) fn complete_stop_loss(&mut self, action_id: u64, uid: u64, previous: Option<StopSettings>) {
+        if !self.stop_loss_requests.get(&uid).is_some_and(|pending| pending.action_id == action_id) { return; }
+        let mut pending = self.stop_loss_requests.remove(&uid).unwrap();
+        pending.result.previous = previous;
+        let outcome = match previous {
+            Some(stops) if matches_price(&stops, pending.result.requested_price) => StopLossOutcome::Unchanged,
+            Some(_) => StopLossOutcome::Applied,
+            None => StopLossOutcome::Rejected("core refused stop change"),
+        };
+        pending.finish(outcome);
     }
 }
 

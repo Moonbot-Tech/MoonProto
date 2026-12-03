@@ -11,6 +11,7 @@ const CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Default)]
 pub(super) struct RuntimePending {
     pub(super) server_info: Option<PendingServerInfo>,
+    pub(super) previous_market: Option<crate::commands::engine_api::ServerInfo>,
     pub(super) auto_candles_scope: Option<std::sync::Arc<crate::state::TradeStorageScope>>,
     pub(super) auto_candles_requested: bool,
     pub(super) auto_candles: Vec<PendingAutoCandles>,
@@ -54,7 +55,16 @@ pub(super) fn poll_server_info(
     if let Some(request) = pending.server_info.as_ref() {
         if let Ok(response) = request.rx.try_recv() {
             if response.success && response.method == crate::commands::engine_api::EngineMethod::BaseCheck {
-                client.set_server_info(crate::commands::engine_api::parse_base_check_response(&response.data));
+                let info = crate::commands::engine_api::parse_base_check_response(&response.data);
+                let same_market = client.server_info().same_market(&info);
+                if !same_market {
+                    pending.previous_market = Some(client.server_info().clone());
+                }
+                client.set_server_info(info);
+                if same_market && !client.subscriptions.domain_ready {
+                    client.set_domain_ready(true);
+                    client.restore_domain_after_reconnect();
+                }
                 dispatcher.set_session_identity(client.server_info().clone(), client.auth_info().cloned());
                 pending.server_info = None;
                 return true;

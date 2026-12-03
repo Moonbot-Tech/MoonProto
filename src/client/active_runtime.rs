@@ -10,6 +10,8 @@ use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod commands;
+mod command_queue;
+use command_queue::{runtime_channel, RuntimeReceiver, RuntimeSender, reject_obsolete_command};
 mod telegram;
 mod services;
 pub use services::MoonWatchDogs;
@@ -45,7 +47,7 @@ pub const DIAG_MARKET_HISTORY_FILL_SPAN_MS: i64 = 3_600_000;
 /// not choose a protocol-loop duration.
 pub struct MoonClient {
     server_time_delta_ms: Arc<std::sync::atomic::AtomicI64>,
-    tx: mpsc::Sender<RuntimeCommand>,
+    tx: RuntimeSender,
     shutdown: Arc<AtomicBool>,
     event_queue: Option<Arc<MoonEventQueue>>,
     snapshot: Arc<RwLock<Option<MoonClientSnapshot>>>,
@@ -128,7 +130,7 @@ impl MoonClient {
         event_queue: Option<Arc<MoonEventQueue>>,
         ready_tx: Option<mpsc::Sender<Result<(), ConnectError>>>,
     ) -> Result<Self, MoonClientError> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let runtime_shutdown = Arc::clone(&shutdown);
         let (lifecycle_tx, lifecycle_rx) = mpsc::channel();
@@ -1134,13 +1136,15 @@ fn supervise_runtime_loop(
     event_sink: MoonEventSink,
     snapshot: Arc<RwLock<Option<MoonClientSnapshot>>>,
     startup_status: Arc<RwLock<StartupStatus>>,
-    rx: mpsc::Receiver<RuntimeCommand>,
+    rx: RuntimeReceiver,
     lifecycle_tx: mpsc::Sender<LifecycleEvent>,
     runtime_shutdown: Arc<AtomicBool>,
     ready_tx: Option<mpsc::Sender<Result<(), ConnectError>>>,
     shared_state: ClientSharedState,
 ) {
     let market_history_sizing = cfg.market_history;
+    let mut connect = connect;
+    let mut market_reinit = false;
     let mut panic_count = 0_u32;
     let mut deferred_commands = VecDeque::new();
 
@@ -1162,11 +1166,30 @@ fn supervise_runtime_loop(
                 connect.clone(),
                 ready_tx.clone(),
                 &mut deferred_commands,
-            );
+                market_reinit,
+            )
         }));
 
         match result {
-            Ok(()) => break,
+            Ok(false) => break,
+            Ok(true) => {
+                market_reinit = true;
+                rx.discard_previous_market();
+                for command in deferred_commands.drain(..) { reject_obsolete_command(command); }
+                *startup_status.write() = StartupStatus::default();
+                let mut registry = shared_state.subscription_registry.lock();
+                connect.init.subscribe_logs = registry.logs_sub.unwrap_or(connect.init.subscribe_logs);
+                connect.init.subscribe_trades = if matches!(registry.trades_storage_scope, crate::state::TradeStorageScope::All) {
+                    registry.all_trades_intent.subscription().map(|sub| if sub.want_mm {
+                        TradesStreamMode::TradesAndMarketMakers
+                    } else { TradesStreamMode::TradesOnly })
+                } else { None };
+                connect.init.initial_strategies = None;
+                connect.init.subscribe_orderbooks.clear();
+                *registry = SubscriptionRegistry { logs_sub: Some(connect.init.subscribe_logs), ..Default::default() };
+                super::subscriptions::refresh_subscription_summary(&shared_state.subscription_summary,
+                    &shared_state.subscription_trade_storage_intent, &registry);
+            },
             Err(payload) => {
                 panic_count = panic_count.saturating_add(1);
                 let message = panic_payload_message(payload.as_ref());
@@ -1243,7 +1266,7 @@ mod tests {
                 ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp(), shared.clone(),
             );
             owner.set_logs_subscription(false);
-            let (tx, _) = mpsc::channel();
+            let (tx, _) = runtime_channel();
             let public = MoonClient {
                 server_time_delta_ms: Arc::clone(&shared.server_time_delta_ms),
                 tx,
@@ -1326,7 +1349,7 @@ mod tests {
 
     #[test]
     fn public_requests_can_be_queued_before_any_snapshot() {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let client = MoonClient {
             server_time_delta_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
             tx,
@@ -1370,7 +1393,7 @@ mod tests {
 
     #[test]
     fn strategy_public_api_applies_to_orders_only_when_explicitly_requested() {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let client = MoonClient {
             server_time_delta_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
             tx,

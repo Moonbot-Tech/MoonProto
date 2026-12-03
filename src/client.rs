@@ -710,6 +710,8 @@ impl Client {
     #[inline]
     fn domain_ready_for_typed_send(&self) -> bool {
         self.subscriptions.domain_ready
+            && (self.identity.server_info_peer_app_token == 0
+                || self.identity.server_info_peer_app_token == self.peer_app_token)
     }
 
     #[cfg(test)]

@@ -1,10 +1,11 @@
 # Lifecycle Events
 
 `LifecycleEvent` reports connection state and critical transport conditions.
-Init is run once per `MoonClient` session. Before that Init, transport handshakes do
-not emit Engine API. After Init, reconnect restore refreshes market indexes only
-when `PeerAppToken` changed, then sends the needed market refresh/subscription
-replay, and replays only the registry subscriptions the application requested.
+The library initializes the connected market automatically. After a core process
+change it checks the core's identity before restoring subscriptions or sending
+queued application commands. For the same market, normal reconnect restores the
+existing state. A different currency, exchange or DEX triggers a fresh initialization
+inside the same `MoonClient`; no new key or manual reconnect is needed.
 
 ## Enum
 
@@ -13,6 +14,7 @@ pub enum LifecycleEvent {
     Connecting,
     Connected { fresh: bool },
     Ready,
+    MarketChanged { previous: Arc<ServerInfo>, current: Arc<ServerInfo> },
     InitStepCompleted { step: &'static str, elapsed_ms: u64 },
     ConnectFailed { error: ConnectError },
     Disconnected,
@@ -33,6 +35,7 @@ for event in client.drain_lifecycle_events() {
         LifecycleEvent::Connected { fresh: true } => ui_status("connected"),
         LifecycleEvent::Connected { fresh: false } => ui_status("reconnected"),
         LifecycleEvent::Ready => ui_status("ready"),
+        LifecycleEvent::MarketChanged { .. } => clear_old_chart_selection(),
         LifecycleEvent::InitStepCompleted { step, .. } => show_init_step(step),
         LifecycleEvent::ConnectFailed { error } => show_connect_error(error),
         LifecycleEvent::Reconnecting => ui_status("reconnecting"),
@@ -52,11 +55,12 @@ for event in client.drain_lifecycle_events() {
 | `Connecting` | A handshake attempt has started. | Update connection indicator. |
 | `Connected { fresh: true }` | First successful authorization for this `MoonClient` runtime. | UI status; wait for `Ready` before treating Active Lib state as initialized. |
 | `Connected { fresh: false }` | Re-handshake after reconnect. | UI only; the library refreshes stale indexes after a changed `PeerAppToken`, refreshes markets, restores saved subscriptions, and requests a fresh canonical order snapshot. |
-| `Ready` | `MoonClient` finished its one-time connect/init sequence and published the initial snapshot. | UI can treat the Active Lib state as initialized. |
+| `Ready` | `MoonClient` initialized and published the current market snapshot, including after a market change. | Show the fresh market. Settings follow through their usual retained-state events. |
+| `MarketChanged` | The same core selected another market universe. The old snapshot is invalidated and the library is rebuilding its state. | Discard old chart selections and wait for `Ready`. |
 | `InitStepCompleted { step, elapsed_ms }` | One mandatory startup step finished; `elapsed_ms` is cumulative wall-clock time, not the duration of that single step. For the init-spine steps it counts from transport authorization; for the final `StartupSnapshot`/`StartupEvents` steps it counts from runtime startup, so it also includes connect/handshake time. Current cold-init steps: `BaseCheck`, `AuthCheck`, `GetMarketsList`, `UpdateMarketsList`, `StrategySchema`, `CoreStartupState` (when supported by the core), `PostInitFlush`, `StartupSnapshot`, or `StartupEvents`. | Optional progress display/diagnostics only. |
 | `ConnectFailed { error }` | Background `MoonClient` startup failed. | Show the error and create a new client when the user retries. |
 | `Reconnecting` | Traffic was silent long enough to trigger soft reconnect. | UI only. |
-| `ServerRestart` | Server app token changed. | UI only; after reconnect the library refetches indexes before indexed streams/price refresh and replays saved subscriptions. |
+| `ServerRestart` | Server process identity changed, including a core-side market change. | UI only; the library checks the new market before deciding between restoring subscriptions and fresh initialization. |
 | `Disconnected` | Explicit shutdown through `client.disconnect()`. | Treat the client as finished. |
 | `BindFailed` | UDP bind failed across the full port-rotation range for at least 15 seconds; repeat events are throttled to about 50 seconds. | Show OS/network permission or port exhaustion alert. The library keeps retrying. |
 

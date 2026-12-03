@@ -11,6 +11,41 @@ The core's Telegram account and service have a separate typed handle,
 Applications normally receive UI updates through `Event::Settings` and send
 user intents through `MoonClient` settings/update/switch helpers.
 
+## Change the Spot Quote Currency
+
+MoonBot 7.73 N11 reports the available choices in `server_info().spot_currencies`.
+Use those choices directly; an empty list means this account or exchange cannot
+switch. Submit one user action:
+
+```rust
+use moonproto::BaseCurrency;
+let ticket = client.settings().set_spot_currency(BaseCurrency::USDC)?;
+```
+
+A no-op or refusal produces `Event::EngineAction`; match it with
+`ticket.matches(&event)` and show the core's `error_msg` on refusal. An accepted
+change closes all connected sessions. The same `MoonClient` automatically
+reauthorizes with the saved key, emits `LifecycleEvent::MarketChanged`, replaces
+its old market state and emits `Ready`. Confirm the selected currency from the
+fresh snapshot. A missing reply alone does not mean rejection; do not automatically
+resubmit the action.
+
+All clients recover, including a station whose operator did not press the button.
+The core identity and connection target stay the same. The library discards old
+market-specific subscriptions and commands queued before the new market is ready.
+It preserves the log preference and an all-market trades subscription; a subscription
+to selected old market names must be selected again in the new market.
+
+On `MarketChanged`, clear the terminal's old chart selection. After `Ready`, select
+markets from the fresh snapshot and subscribe to their streams normally. Build
+chart order parameters with `NewOrderParams::for_market()` or
+`PendingOrderParams::for_market()`; a retained handle from the previous market
+cannot place an order even if its name appears again. String constructors reject
+absent markets and reference-only pairs outside the core's selected quote currency.
+
+The core refuses a currency change while it manages active orders. This is a
+market switch, not another account entry or a copy of the core.
+
 For control meanings, units and dependencies, use the
 [MoonDoc settings reference](https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/settings/README.md).
 Its [API selection guide](https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/settings/10-settings-apis.md)

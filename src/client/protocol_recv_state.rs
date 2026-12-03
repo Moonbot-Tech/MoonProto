@@ -45,6 +45,19 @@ impl ProtocolCore<'_> {
         self.client.server_token = hello.server_token;
         let prev_app_token = self.client.peer_app_token;
         self.client.peer_app_token = hello.app_token;
+        // A primary Hello clears peer_app_token before this callback. The retained
+        // BaseCheck token still identifies the owner of queued application intent.
+        let known_app_token = if self.client.identity.server_info_peer_app_token != 0 {
+            self.client.identity.server_info_peer_app_token
+        } else { prev_app_token };
+        if known_app_token != 0 && known_app_token != hello.app_token && prev_app_token != hello.app_token {
+            // Do not replay old-market intent until BaseCheck identifies this process.
+            if self.client.subscriptions.domain_ready {
+                self.client.set_domain_ready(false);
+            }
+            self.client.clear_outbound_session_data();
+            self.client.send_lock.lock().send_queues = Default::default();
+        }
         if prev_app_token != 0 && prev_app_token != hello.app_token {
             self.client.reconnect.indexes_fetch_in_flight = false;
             self.client.reconnect.tracked_indexes_peer_app_token = 0;

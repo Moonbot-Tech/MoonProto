@@ -12,7 +12,7 @@ fn force_cancel_uses_the_existing_side_group_and_preserves_retained_state() {
         seed_runtime_order(&mut d, 7, status, 1);
         let held = d.snapshot();
         let before = held.orders().get(7).unwrap().guard();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let orders = crate::client::MoonOrders { tx };
         let mut pending = RuntimePending::default();
         // The force request replaces an unsent ordinary cancel in the same side's slot.
@@ -54,7 +54,7 @@ fn force_cancel_does_not_send_for_pending_filled_missing_or_disconnected_orders(
         client.testing_set_domain_ready(ready);
         let mut d = crate::events::EventDispatcher::new();
         if exists { seed_runtime_order(&mut d, 7, status, 1); }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         crate::client::MoonOrders { tx }.force_cancel(7u64).unwrap();
         assert!(!handle_command(&mut client, &mut d, rx.try_recv().unwrap(), &mut RuntimePending::default()));
         let (sliced, high, low) = client.take_send_queues_for_test();
@@ -69,7 +69,7 @@ fn ordinary_cancel_keeps_buy_sell_and_pending_commands() {
         let mut client = ready_client();
         let mut d = crate::events::EventDispatcher::new();
         seed_runtime_order(&mut d, 7, status, 1);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         crate::client::MoonOrders { tx }.cancel(7u64).unwrap();
         assert!(handle_command(&mut client, &mut d, rx.try_recv().unwrap(), &mut RuntimePending::default()));
         let (_, high, _) = client.take_send_queues_for_test();

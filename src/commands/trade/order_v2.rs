@@ -484,6 +484,7 @@ pub(crate) enum OrderCommandPayload {
         order_id: u64,
         price: f64,
     },
+    StopLoss { order_id: u64, price: f64 },
     Stops {
         order_id: u64,
         stops: StopSettings,
@@ -587,6 +588,7 @@ impl OrderCommandPayload {
             Self::TargetBuy { .. } => 0,
             Self::TargetSell { .. } => 1,
             Self::Stops { .. } => 3,
+            Self::StopLoss { .. } => 22,
             Self::VStop { .. } => 4,
             Self::Panic { .. } => 5,
             Self::Immune { .. } => 6,
@@ -614,7 +616,7 @@ impl OrderCommandPayload {
                 Some(OrderCommandGroup::Buy)
             }
             Self::TargetSell { .. } | Self::CancelSell { .. } | Self::ForceCancelSell { .. } => Some(OrderCommandGroup::Sell),
-            Self::Stops { .. } => Some(OrderCommandGroup::Stops),
+            Self::Stops { .. } | Self::StopLoss { .. } => Some(OrderCommandGroup::Stops),
             Self::VStop { .. } => Some(OrderCommandGroup::VStop),
             Self::Panic { .. } => Some(OrderCommandGroup::Panic),
             Self::Immune { .. } => Some(OrderCommandGroup::Immune),
@@ -626,6 +628,7 @@ impl OrderCommandPayload {
         match self {
             Self::TargetBuy { order_id, .. }
             | Self::TargetSell { order_id, .. }
+            | Self::StopLoss { order_id, .. }
             | Self::Stops { order_id, .. }
             | Self::VStop { order_id, .. }
             | Self::Panic { order_id, .. }
@@ -659,7 +662,7 @@ impl OrderCommandPayload {
                 out.extend_from_slice(&price.to_le_bytes());
                 out.extend_from_slice(&size.to_le_bytes());
             }
-            Self::TargetSell { order_id, price } => {
+            Self::TargetSell { order_id, price } | Self::StopLoss { order_id, price } => {
                 out.extend_from_slice(&order_id.to_le_bytes());
                 out.extend_from_slice(&price.to_le_bytes());
             }
@@ -810,6 +813,7 @@ impl OrderCommandPayload {
                 order_id: read_u64_zero_tail(input),
                 price: read_f64_zero_tail(input),
             },
+            22 => Self::StopLoss { order_id: read_u64_zero_tail(input), price: read_f64_zero_tail(input) },
             3 => Self::Stops {
                 order_id: read_u64_zero_tail(input),
                 stops: StopSettings::read_from_delphi_stream(input),

@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 
 #[test]
 fn moon_streamer_public_actions_encode_only_the_users_choice_and_keep_the_legacy_switch() {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = runtime_channel();
     let client = MoonClient {
         tx, server_time_delta_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
         shutdown: Default::default(), event_queue: None, snapshot: Default::default(),

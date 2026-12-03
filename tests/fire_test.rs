@@ -94,6 +94,8 @@ mod history_compare;
 mod n2_controls;
 #[path = "fire_test/strategy_history.rs"]
 mod strategy_history;
+#[path = "fire_test/spot_currency.rs"]
+mod spot_currency;
 
 use moonproto::client::{set_err_emu, ErrEmuDiagnostics, ErrEmuSlicedDatagramDiagnostics};
 use moonproto::commands::{
@@ -9276,6 +9278,31 @@ fn wait_strategy_runtime_state(cfg: &FireConfig, a: &mut Session, b: &mut Sessio
 }
 
 fn run_runtime_restart_now_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
+    // RestartNow starts checked strategies. A clean test core need not have any;
+    // own an inert checked fixture instead of relying on somebody else's strategies.
+    let id = rand::random::<u64>();
+    let mut fixture = firetest_strategy(cfg);
+    fixture.strategy_id = id;
+    fixture.checked = true;
+    fixture.fields.insert("StrategyName", FieldValue::String("FireTest restart fixture".into()));
+    fixture.fields.insert("AcceptCommands", FieldValue::Bool(false));
+    fixture.fields.insert("AutoBuy", FieldValue::Bool(false));
+    fixture.fields.insert("EmulatorMode", FieldValue::Bool(true));
+    let mut rows = a.state_snapshot().strategy_snapshot_vec();
+    rows.push(fixture);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        a.sync_local_strategies(&rows);
+        assert!(pump_pair_until_sessions(a, b, cfg.wait, "RestartNow checked fixture", |a, b|
+            [a, b].into_iter().all(|s| s.strategy_snapshot(id).is_some_and(|s| s.checked))));
+        run_runtime_restart_now_gate_body(cfg, a, b);
+    }));
+    a.client.strategies().delete(id, "").unwrap();
+    assert!(pump_pair_until_sessions(a, b, cfg.wait, "RestartNow fixture cleanup", |a, b|
+        a.strategy_snapshot(id).is_none() && b.strategy_snapshot(id).is_none()));
+    if let Err(error) = result { std::panic::resume_unwind(error); }
+}
+
+fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
     let original_runtime = wait_ui_runtime_state(cfg, a, b);
     assert!(
         original_runtime.is_started && original_runtime.auto_detect_active,

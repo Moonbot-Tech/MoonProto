@@ -21,17 +21,19 @@ mod pending;
 use handlers::*;
 use pending::*;
 
+/// Returns true when a new market requires a fresh protocol/domain owner.
 pub(super) fn runtime_loop(
     mut client: Client,
     mut dispatcher: crate::events::EventDispatcher,
-    rx: &mpsc::Receiver<RuntimeCommand>,
+    rx: &RuntimeReceiver,
     event_sink: MoonEventSink,
     snapshot: Arc<RwLock<Option<MoonClientSnapshot>>>,
     startup_status: Arc<RwLock<StartupStatus>>,
     connect: ConnectConfig,
     ready_tx: Option<mpsc::Sender<Result<(), ConnectError>>>,
     deferred_commands: &mut VecDeque<RuntimeCommand>,
-) {
+    market_reinit: bool,
+) -> bool {
     let api_pending = Arc::clone(&client.pending_api.api_pending);
     let mut pending = RuntimePending::default();
     let mut startup = Some(RuntimeInitMachine::new(connect, &mut dispatcher));
@@ -51,7 +53,7 @@ pub(super) fn runtime_loop(
         let turn_profile = crate::client::thread_cpu::ProfileTimer::start();
         #[cfg(any(test, feature = "diagnostics"))]
         let command_drain_start = crate::client::thread_cpu::ProfileTimer::start();
-        let (stop, changed) = if startup.is_some() {
+        let (stop, changed) = if startup.is_some() || !client.domain_ready_for_typed_send() {
             let result = drain_commands_during_startup(rx, deferred_commands);
             if client.is_authorized() {
                 deferred_commands.retain(|cmd| {
@@ -129,6 +131,10 @@ pub(super) fn runtime_loop(
             match init_poll {
                 RuntimeInitPoll::Pending { changed } => changed,
                 RuntimeInitPoll::Ready(_result) => {
+                    if market_reinit {
+                        rx.discard_previous_market();
+                        for command in deferred_commands.drain(..) { reject_obsolete_command(command); }
+                    }
                     // History sizing depends on the connected exchange, so
                     // publish session identity before creating the auto worker.
                     dispatcher.set_session_identity(
@@ -170,6 +176,20 @@ pub(super) fn runtime_loop(
             #[cfg(any(test, feature = "diagnostics"))]
             let pending_start = crate::client::thread_cpu::ProfileTimer::start();
             let server_info_changed = poll_server_info(&mut client, &mut pending, &mut dispatcher);
+            if let Some(previous) = pending.previous_market.take() {
+                dispatcher.orders.interrupt_stop_losses();
+                dispatcher.strategy_history.interrupt();
+                // Publish an empty new market with the next revision. Clearing the slot
+                // would restart its public monotonic revision at one after initialization.
+                dispatcher = crate::events::EventDispatcher::new();
+                dispatcher.set_session_identity(client.server_info().clone(), None);
+                publish_snapshot_profiled(&client, &dispatcher, &snapshot);
+                startup_publisher.shared.write().state = StartupState::Reconnecting;
+                client.fire_lifecycle(LifecycleEvent::MarketChanged {
+                    previous: Arc::new(previous), current: Arc::new(client.server_info().clone()),
+                });
+                return true;
+            }
             #[cfg(any(test, feature = "diagnostics"))]
             let auto_candles_start = crate::client::thread_cpu::ProfileTimer::start();
             let candles_changed = poll_auto_candles(&mut client, &mut pending, &mut dispatcher);
@@ -310,7 +330,7 @@ pub(super) fn runtime_loop(
         );
         #[cfg(any(test, feature = "diagnostics"))]
         let command_drain_start = crate::client::thread_cpu::ProfileTimer::start();
-        let (stop, changed) = if startup.is_some() {
+        let (stop, changed) = if startup.is_some() || !client.domain_ready_for_typed_send() {
             drain_commands_during_startup(rx, deferred_commands)
         } else {
             drain_deferred_and_live_commands(
@@ -351,6 +371,7 @@ pub(super) fn runtime_loop(
     if client.shutdown_requested() {
         startup_publisher.mark_disconnected();
     }
+    false
 }
 
 const STARTUP_STATUS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
@@ -407,7 +428,7 @@ impl StartupStatusPublisher {
         self.ever_authorized |= authorized;
 
         let state = if self.startup_finished {
-            if authorized {
+            if authorized && client.domain_ready_for_typed_send() {
                 StartupState::Ready
             } else {
                 StartupState::Reconnecting
@@ -627,6 +648,7 @@ mod startup_status_tests {
         let mut init = RuntimeInitStatus::default();
         init.completed_steps.insert(InitStep::PostInitFlush);
         publisher.mark_ready(&client, init);
+        client.set_domain_ready(true);
         let bytes_at_ready = shared.read().received_sliced_bytes;
 
         client.authorized = false;
@@ -806,6 +828,7 @@ mod tests {
     mod guarded_orders;
     mod force_cancel;
     mod history_and_stops;
+    mod market_switch;
     use super::*;
     use crate::commands::engine_api::ServerInfo;
     use crate::commands::market::{BaseCurrency, ExchangeCode};
@@ -854,6 +877,7 @@ mod tests {
             server_version: Some(771),
             version_suffix: Some("R1".into()),
             api_key: Some("previous-public-key".into()),
+            exchange_code: Some(ExchangeCode::FBinance), base_currency_code: Some(BaseCurrency::USDT),
             ..Default::default()
         });
         client
@@ -889,7 +913,7 @@ mod tests {
         assert!(client.subscriptions.subscription_registry.lock().active_subscriptions().server_logs);
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let mut deferred = VecDeque::new();
         tx.send(RuntimeCommand::Ui(UiRuntimeCommand::LogsSubscribe(false))).unwrap();
         assert_eq!(drain_commands_during_startup(&rx, &mut deferred), (false, false));
@@ -1153,7 +1177,7 @@ mod tests {
             if with_orders {
                 for (uid, status) in orders { seed_runtime_order(&mut dispatcher, uid, status, 1); }
             }
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = runtime_channel();
             crate::client::MoonTrade { tx }.cancel_all_exchange_buys().unwrap();
             let RuntimeCommand::TradeAction(kind) = rx.try_recv().unwrap() else { panic!("trade intent expected") };
             assert!(!handle_trade_action(&mut client, &mut dispatcher, kind).unwrap());
@@ -1182,6 +1206,7 @@ mod tests {
     fn moon_trade_new_order_builds_v4_start_command() {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();
+        market_switch::seed_market(&mut dispatcher, "DOGEUSDT");
         let mut stops = StopSettings::disabled()
             .with_stop_loss_percent(2.5, 0.1)
             .with_take_profit_price(15.0);
@@ -1235,6 +1260,7 @@ mod tests {
     fn moon_trade_new_pending_order_builds_v4_start_pending_command() {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();
+        market_switch::seed_market(&mut dispatcher, "ETHUSDT");
         let mut stops = StopSettings::disabled().with_stop_loss_fixed(2000.0, 0.2);
 
         let changed = handle_trade_action(
@@ -1288,6 +1314,7 @@ mod tests {
             for stops in [None, Some(StopSettings::disabled())] {
                 let mut client = ready_client();
                 let mut dispatcher = crate::events::EventDispatcher::new();
+                market_switch::seed_market(&mut dispatcher, "ETHUSDT");
                 let request_uid = 0xCAFE_BAC0;
                 let kind = if pending {
                     let mut params = PendingOrderParams::new("ETHUSDT", OrderSide::Long, 2100.0, 250.0);
@@ -1411,7 +1438,7 @@ mod tests {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let reports = super::super::handles::MoonReports { tx };
         let ticket = reports.request_traces(-99).unwrap();
         let mut deferred = VecDeque::new();
@@ -1428,7 +1455,7 @@ mod tests {
             [crate::Event::Report(crate::ReportEvent::TraceFailed { ticket: actual, .. })] if *actual == ticket));
         let retry = reports.request_traces(-99).unwrap();
         assert_ne!(retry, ticket);
-        handle_command(&mut client, &mut dispatcher, rx.recv().unwrap(), &mut pending);
+        handle_command(&mut client, &mut dispatcher, rx.try_recv().unwrap(), &mut pending);
         assert_eq!(client.take_send_queues_for_test().1.len(), 1);
     }
 
@@ -1437,13 +1464,13 @@ mod tests {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let reports = super::super::handles::MoonReports { tx };
         let first = reports.request_traces(i64::MIN).unwrap();
         let second = reports.request_traces(99).unwrap();
         let repeated = reports.request_traces(i64::MIN).unwrap();
         assert_ne!(first.request_id, repeated.request_id);
-        for command in rx.try_iter() {
+        while let Ok(command) = rx.try_recv() {
             assert!(!handle_command(&mut client, &mut dispatcher, command, &mut pending));
         }
         let (sliced, high, low) = client.take_send_queues_for_test();
@@ -2681,7 +2708,7 @@ mod tests {
             fields,
         };
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         tx.send(RuntimeCommand::StrategySnapshotBatch(
             vec![strategy.clone()],
             false,
@@ -2731,7 +2758,7 @@ mod tests {
         let mut client = Client::new(dummy_cfg());
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         tx.send(RuntimeCommand::UnsubscribeAllTrades).unwrap();
 
         let mut deferred = VecDeque::new();
@@ -2767,7 +2794,7 @@ mod tests {
         let mut client = Client::new(dummy_cfg());
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         for cmd in [
             UiRuntimeCommand::ProblemsClear,
             UiRuntimeCommand::ProblemsTest("firetest".into()),
@@ -2813,7 +2840,7 @@ mod tests {
         let mut client = Client::new(dummy_cfg());
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         for action in [
             TelegramAction::Refresh,
             TelegramAction::SetLoginMode(TelegramLoginMode::Qr),
@@ -2845,7 +2872,7 @@ mod tests {
         use crate::state::{WatchDogEdit, WatchDogSettings};
         use serde_json::json;
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = runtime_channel();
         let public = MoonClient {
             tx,
             server_time_delta_ms: Default::default(),

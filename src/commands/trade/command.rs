@@ -43,6 +43,7 @@ pub enum TradeCommand {
     #[allow(dead_code)] // Request shape retained for the command registry.
     OrderLinesRequest(crate::commands::order_lines::OrderLinesRequest),
     OrderLinesPage(crate::commands::order_lines::OrderLinesPage),
+    StopLossResult { action_id: u64, order_id: u64, previous: Option<StopSettings> },
     OrderImage(OrderImage),
     OrderPatch(OrderPatch),
     OrdersSnapshot(OrdersSnapshot),
@@ -147,6 +148,21 @@ impl TradeCommand {
             47 => Some(Self::OrderCommand(OrderCommand::read(input)?)),
             57 => crate::commands::order_lines::read_request(input).map(Self::OrderLinesRequest),
             58 => crate::commands::order_lines::read_page(input).map(Self::OrderLinesPage),
+            60 => {
+                let header = BaseCommandHeader::read(input)?;
+                let order_id = u64::from_le_bytes(input.get(..8)?.try_into().ok()?);
+                let applied = *input.get(8)?;
+                *input = &input[9..];
+                let previous = match applied {
+                    0 => None,
+                    1 => {
+                        if input.len() < super::records::STOP_SETTINGS_SIZE { return None; }
+                        Some(StopSettings::read_from_delphi_stream(input))
+                    },
+                    _ => return None,
+                };
+                Some(Self::StopLossResult { action_id: header.uid, order_id, previous })
+            }
             _ => {
                 *input = &[];
                 Some(Self::Unknown { cmd_id, uid })
@@ -175,6 +191,7 @@ impl TradeCommand {
             Self::ReportTrace(c) => c.header.uid,
             Self::OrderLinesRequest(request) => request.header.uid,
             Self::OrderLinesPage(page) => page.header.uid,
+            Self::StopLossResult { action_id, .. } => *action_id,
             Self::OrderImage(c) => c.header.uid,
             Self::OrderPatch(c) => c.header.uid,
             Self::OrdersSnapshot(c) => c.header.uid,

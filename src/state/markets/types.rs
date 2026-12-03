@@ -46,6 +46,8 @@ impl MarketHandle {
         &self.name
     }
 
+    pub(crate) fn same_object(&self, other: &Self) -> bool { Arc::ptr_eq(&self.inner, &other.inner) }
+
     /// Return an owned snapshot for code that does not want to hold a handle.
     pub fn snapshot(&self) -> Market {
         self.with(Clone::clone)

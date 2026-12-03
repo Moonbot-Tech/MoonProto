@@ -462,6 +462,12 @@ API key configured on the core (updated MoonBot 7.73 N9 builds). Read it without
 after a core restart or reinitialization; no separate account refresh is needed.
 `None` means the core omitted the field; `Some("")` means the configured key is empty.
 
+`ServerInfo::spot_currencies` contains the core's available spot quote-currency
+choices. Use `settings().set_spot_currency()` to select one. A change triggers
+`LifecycleEvent::MarketChanged` and fresh initialization in every connected client;
+see [changing the spot quote currency](ui.md#change-the-spot-quote-currency).
+The `MoonClient` and saved key remain the same.
+
 If the first BaseCheck/AuthCheck block fails, init follows the MoonBot core
 startup retry path:
 wait 200 ms, send one more BaseCheck, then send AuthCheck again. Both must succeed:

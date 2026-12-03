@@ -278,6 +278,8 @@ pub enum EngineActionKind {
     SetExtremeMemoryMode { enabled: bool },
     /// Add checked strategy whitelist markets without restarting a Compact core.
     ExpandCompactMarkets,
+    /// Request a spot quote-currency change; completion is a fresh Ready after MarketChanged.
+    SetSpotCurrency { currency: crate::commands::market::BaseCurrency },
     TransferAsset {
         asset: String,
         qty: f64,

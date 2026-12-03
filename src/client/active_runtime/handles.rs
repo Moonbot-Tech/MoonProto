@@ -2,7 +2,7 @@
 
 use super::{
     commands::{GuardedOrderAction, RuntimeCommand, RuntimeCommandKind, RuntimeTradeCommandKind, UiRuntimeCommand},
-    CoinCardCandlesTicket, EngineActionTicket, MoonClient, MoonClientError, NewOrderParams,
+    RuntimeSender, CoinCardCandlesTicket, EngineActionTicket, MoonClient, MoonClientError, NewOrderParams,
     NewOrderTicket, OrderActionTicket, OrderSide, OrderTarget, PendingOrderParams, SellOrderParams, SplitOrderParams,
     TradesStreamMode, VStopParams,
 };
@@ -16,7 +16,7 @@ use crate::commands::engine_api::EngineMethod;
 /// `Orders` model before queueing protocol commands.
 #[derive(Clone)]
 pub struct MoonOrders {
-    pub(super) tx: mpsc::Sender<RuntimeCommand>,
+    pub(super) tx: RuntimeSender,
 }
 
 /// Report database replication handle.
@@ -25,7 +25,7 @@ pub struct MoonOrders {
 /// arrive through [`crate::Event::Report`].
 #[derive(Clone)]
 pub struct MoonReports {
-    pub(super) tx: mpsc::Sender<RuntimeCommand>,
+    pub(super) tx: RuntimeSender,
 }
 
 impl MoonReports {
@@ -289,10 +289,10 @@ impl MoonOrders {
 
     /// Set only the stop-loss of an open position to an absolute price.
     ///
-    /// The runtime reads the current order, preserves spread/trailing/take-profit settings,
-    /// then sends the existing stop operation. Poll the ticket for `Applied`, `Unchanged`,
-    /// `Rejected`, or `Unknown`; only a received core stop section can confirm application.
-    /// A timeout never starts another application request.
+    /// The core changes only SL, preserving its current spread, trailing and take-profit.
+    /// Poll the ticket for `Applied`, `Unchanged`, `Rejected`, or `Unknown`.
+    /// Only the receipt for this exact action confirms it and supplies the previous settings.
+    /// Requires MoonBot 7.73 N11. A timeout never starts another application request.
     pub fn set_stop_loss(
         &self,
         order: impl Into<OrderTarget>,
@@ -416,7 +416,7 @@ impl MoonOrders {
 /// the caller never builds protocol envelopes, action ids, or route records.
 #[derive(Clone)]
 pub struct MoonTrade {
-    pub(super) tx: mpsc::Sender<RuntimeCommand>,
+    pub(super) tx: RuntimeSender,
 }
 
 impl MoonTrade {
@@ -1067,6 +1067,16 @@ impl MoonSettings<'_> {
     /// ignore this command.
     pub fn set_moon_stream_enabled(&self, enabled: bool) -> Result<(), MoonClientError> {
         self.client.send_no_reply(RuntimeCommand::Ui(UiRuntimeCommand::MoonStream(enabled)))
+    }
+
+    /// Select a spot quote currency offered in `server_info().spot_currencies` (MoonBot 7.73 N11).
+    /// A refusal or no-op arrives as `Event::EngineAction` matching the returned ticket.
+    /// An accepted change closes every core connection. This client automatically
+    /// reinitializes and emits `MarketChanged`, then `Ready` with the new currency.
+    /// A missing reply does not prove rejection; never automatically repeat the request.
+    pub fn set_spot_currency(&self, currency: crate::commands::market::BaseCurrency) -> Result<EngineActionTicket, MoonClientError> {
+        self.client.queue_engine_action(crate::events::EngineActionKind::SetSpotCurrency { currency },
+            crate::commands::engine_request::set_spot_currency(currency))
     }
 
     /// Save extreme RAM savings mode on a Linux systemd core (MoonBot 7.73 N7+).

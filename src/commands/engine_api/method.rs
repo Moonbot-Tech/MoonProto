@@ -128,6 +128,7 @@ impl EngineMethod {
     pub const SetExtremeMemoryMode: Self = Self(40);
     /// Add markets from checked strategy whitelists to a running Compact core.
     pub const ExpandCompactMarkets: Self = Self(41);
+    pub const SetSpotCurrency: Self = Self(42);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -141,7 +142,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::ExpandCompactMarkets.0
+        self.0 <= Self::SetSpotCurrency.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -188,6 +189,7 @@ impl EngineMethod {
             Self::RequestServerChart => "RequestServerChart",
             Self::SetExtremeMemoryMode => "SetExtremeMemoryMode",
             Self::ExpandCompactMarkets => "ExpandCompactMarkets",
+            Self::SetSpotCurrency => "SetSpotCurrency",
             _ => "Unknown",
         }
     }

@@ -404,6 +404,7 @@ pub(crate) const ORDER_COMMANDS: &[CommandDescriptor] = &[
     // 54..56 are retired cancellation-history commands; their IDs remain reserved.
     cmd_desc!(Command::Order, 57, "TOrderLinesRequest", base = Base, priority = High, direction = Outbound),
     cmd_desc!(Command::Order, 58, "TOrderLinesPage", base = Base, priority = Sliced, direction = Inbound),
+    cmd_desc!(Command::Order, 60, "TStopLossResultCommand", base = Base, priority = High, direction = Inbound),
     cmd_desc!(Command::Order, 59, "TOrderLinesRequestV2", base = Base, priority = Wide, direction = Outbound),
     cmd_desc!(
         Command::Order,
@@ -1178,7 +1179,7 @@ mod tests {
 
     #[test]
     fn descriptor_map_covers_known_typed_domains() {
-        assert_eq!(ORDER_COMMANDS.len(), 29);
+        assert_eq!(ORDER_COMMANDS.len(), 30);
         assert_eq!(UI_COMMANDS.len(), 67);
         assert_eq!(STRAT_COMMANDS.len(), 13);
         assert_eq!(BALANCE_COMMANDS.len(), 11);

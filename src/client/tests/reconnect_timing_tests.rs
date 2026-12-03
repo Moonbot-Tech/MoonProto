@@ -478,7 +478,32 @@ fn first_fine_before_init_does_not_send_engine_api_or_restore_subscriptions() {
 }
 
 #[test]
-fn post_init_reconnect_restores_domain_without_second_init_and_reopens_stream_gate() {
+fn primary_hello_checks_the_retained_identity_before_reusing_application_queues() {
+    for next_app_token in [0x1000, 0x2000] {
+        let mut client = dummy_client();
+        client.peer_app_token = 0x1000;
+        client.set_server_info(Default::default());
+        client.set_domain_ready(true);
+        assert!(client.send_order_command_payload(crate::commands::trade::OrderCommandPayload::CancelAllBuys));
+        // begin_primary_hello clears this transport field; the queued intent is
+        // still owned by the process that supplied the retained BaseCheck.
+        client.peer_app_token = 0;
+        let who = encrypted_hello(&client, Command::WhoAreYou, 0x2222, next_app_token);
+        assert!(apply_reader_handshake_payload(&mut client, Command::WhoAreYou, &who));
+        let same_process = next_app_token == 0x1000;
+        assert_eq!(client.is_domain_ready(), same_process);
+        assert_eq!(drain_send_items(&client).iter().any(|item| item.cmd == Command::Order.to_byte()), same_process);
+        if !same_process {
+            client.send_api_request(&crate::commands::engine_request::base_check(None));
+            assert!(apply_reader_handshake_payload(&mut client, Command::WhoAreYou, &who));
+            assert!(api_methods(&drain_send_items(&client)).contains(&EngineMethod::BaseCheck.to_byte()),
+                "a duplicate Hello must not clear the new process's requests");
+        }
+    }
+}
+
+#[test]
+fn changed_process_waits_for_identity_before_restoring_domain() {
     let mut client = dummy_client();
 
     // Simulate a Client that already connected once and completed its single Init.
@@ -513,6 +538,13 @@ fn post_init_reconnect_restores_domain_without_second_init_and_reopens_stream_ga
 
     assert!(client.authorized);
     assert_eq!(client.auth_status, AuthStatus::AuthDone);
+    assert!(!client.is_domain_ready());
+    assert!(!client.reconnect.indexes_fetch_in_flight);
+    assert!(drain_send_items(&client).is_empty(), "no old market intent before BaseCheck");
+    // The runtime's BaseCheck poll has verified the same market; resume the existing domain.
+    client.set_server_info(client.server_info().clone());
+    client.set_domain_ready(true);
+    client.restore_domain_after_reconnect();
     assert!(
         client.reconnect.indexes_fetch_in_flight,
         "post-init reconnect must request fresh indexes without user re-running Init"

@@ -197,6 +197,10 @@ pub(crate) fn set_extreme_memory_mode(enabled: bool) -> Vec<u8> {
     build_engine_request_full(EngineMethod::SetExtremeMemoryMode, "", &[], &[u8::from(enabled)])
 }
 
+pub(crate) fn set_spot_currency(currency: crate::commands::market::BaseCurrency) -> Vec<u8> {
+    build_engine_request_full(EngineMethod::SetSpotCurrency, "", &[], &[currency.to_byte()])
+}
+
 pub(crate) fn expand_compact_markets() -> Vec<u8> {
     build_engine_request(EngineMethod::ExpandCompactMarkets, "", &[])
 }
