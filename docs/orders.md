@@ -244,6 +244,46 @@ runtime resolves the current live order state before sending. That live check is
 important: pending-cancel, replace-in-flight, stop/VStop changes, panic-sell
 flags, and click immunity are all stateful.
 
+### Change One Position's Stop-Loss
+
+Use `set_stop_loss(order, absolute_price)` to enable a fixed-price stop-loss on
+one open position. The runtime checks the current order after dequeueing and
+preserves its stop spread, trailing settings and take-profit. It does not edit
+the strategy or other positions.
+
+```rust
+use moonproto::StopLossOutcome;
+
+let pending = client.orders().set_stop_loss(order_uid, absolute_stop_price)?;
+
+// Poll from the normal application loop; consume a completed result once.
+if let Some(result) = pending.try_result()? {
+    match result.outcome {
+        StopLossOutcome::Applied => println!("Core confirmed stop for {}", result.order_uid),
+        StopLossOutcome::Unchanged => println!("Core stop was already set"),
+        StopLossOutcome::Rejected(reason) => println!("Not sent: {reason}"),
+        StopLossOutcome::Unknown(reason) => println!("Outcome unknown: {reason}"),
+    }
+}
+```
+
+The result includes the order UID, `previous` core stop settings when available,
+the requested absolute price and the outcome. `Applied` requires a freshly
+received core stop-settings update with the stop enabled, fixed mode enabled
+and the requested price. An optimistic local snapshot or successful transport
+send is not confirmation. This confirms a core-side stop setting, not an
+exchange stop order or a future execution price.
+
+`Unchanged` sends nothing and is distinct from confirming a submitted change.
+Invalid prices and positions that have already closed are rejected. Timeout,
+disconnect, disappearance or superseding edits can leave the outcome unknown.
+A stopped runtime also leaves it unknown. ActiveLib never automatically submits
+a new application request to resolve that uncertainty; normal transport retries
+remain part of the existing delivery mechanism.
+
+This convenience API uses the existing core stop operation and does not require
+N11. The new N11 requirement concerns core strategy-edit history.
+
 ## Events
 
 ```rust

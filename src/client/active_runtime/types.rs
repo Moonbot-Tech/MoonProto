@@ -451,6 +451,8 @@ pub enum MoonClientError {
     InvalidSharedConfig(crate::shared_config::SharedConfigError),
     /// Strategy folder paths cannot be represented by the core's folder tree.
     InvalidStrategyFolders(&'static str),
+    /// History needs a nonzero strategy ID and a nonnegative, nonempty UTC interval.
+    InvalidStrategyHistoryRange,
     /// Telegram input cannot be represented without truncation.
     InvalidTelegramInput(&'static str),
     InvalidServiceSettings(&'static str),
@@ -480,6 +482,7 @@ impl std::fmt::Display for MoonClientError {
             Self::StateUnavailable(reason) => write!(f, "MoonProto state is unavailable: {reason}"),
             Self::InvalidSharedConfig(err) => write!(f, "invalid MoonProto shared config: {err}"),
             Self::InvalidStrategyFolders(reason) => write!(f, "invalid strategy folders: {reason}"),
+            Self::InvalidStrategyHistoryRange => f.write_str("invalid strategy history ID or UTC interval"),
             Self::InvalidServiceSettings(reason) => write!(f, "invalid core service settings: {reason}"),
             Self::InvalidTelegramInput(reason) => write!(f, "invalid Telegram input: {reason}"),
             Self::InvalidKeyExport => write!(f, "invalid MoonProto key export or container checksum"),
@@ -515,6 +518,7 @@ impl std::error::Error for MoonClientError {
             | Self::RequestDisconnected
             | Self::StateUnavailable(_)
             | Self::InvalidStrategyFolders(_)
+            | Self::InvalidStrategyHistoryRange
             | Self::InvalidTelegramInput(_)
             | Self::InvalidServiceSettings(_)
             | Self::InvalidKeyExport

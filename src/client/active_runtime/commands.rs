@@ -10,6 +10,11 @@ pub(super) enum GuardedOrderAction {
 }
 
 pub(super) enum RuntimeCommand {
+    StopLoss { uid: u64, price: f64, reply: mpsc::Sender<crate::StopLossResult> },
+    StrategyHistory {
+        request: crate::commands::strat_history::HistoryRequest,
+        reply: crate::state::strategy_history::HistoryReply,
+    },
     /// Admission is replied by the runtime owner; it does not claim an exchange acknowledgement.
     GuardedOrder {
         guard: crate::state::OrderGuard,
@@ -242,6 +247,8 @@ pub(super) enum RuntimeTradeCommandKind {
 impl RuntimeCommand {
     pub(super) fn profile_source(&self) -> (u8, usize) {
         match self {
+            Self::StrategyHistory { .. } => (96, 1),
+            Self::StopLoss { .. } => (97, 1),
             Self::Stop => (0, 0),
             Self::SubscribeOrderBook(_) => (1, 1),
             Self::SubscribeOrderBooks(names) => (2, names.len()),

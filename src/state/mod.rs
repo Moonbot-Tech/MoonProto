@@ -45,6 +45,8 @@ mod report_traces;
 pub(crate) mod seq_ring;
 pub(crate) mod settings;
 pub(crate) mod strats;
+pub(crate) mod strategy_history;
+pub use strategy_history::{StrategyHistory, StrategyHistoryChange, StrategyHistoryEdit, StrategyHistoryError, StrategyHistoryTicket};
 pub(crate) mod trades;
 pub(crate) mod transfer_assets;
 
@@ -92,6 +94,7 @@ pub use orders::{
     PositionProtectionSide, SellReason,
 };
 pub(crate) use orders::{OrderRepair, OrderState};
+pub use orders::{StopLossOutcome, StopLossResult, StopLossTicket};
 pub use problems::{KernelProblem, ProblemCategory, ProblemsState};
 pub use telegram::{
     TelegramActiveProxy, TelegramAuthDetails, TelegramCodeType, TelegramError,

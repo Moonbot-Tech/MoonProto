@@ -105,6 +105,7 @@ impl OrderState {
             return None;
         }
         order.stops = stops;
+        self.finish_stop_loss(uid, StopLossOutcome::Unknown("superseded by another stop settings update"));
         Some(OrderCommandPayload::Stops {
             order_id: uid,
             stops,

@@ -27,6 +27,7 @@ pub(crate) mod order_book;
 pub(crate) mod registry;
 pub(crate) mod report;
 pub(crate) mod strat;
+pub(crate) mod strat_history;
 pub(crate) mod strategy_schema;
 pub(crate) mod strategy_serializer;
 pub(crate) mod strict_read;

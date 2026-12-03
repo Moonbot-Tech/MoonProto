@@ -98,6 +98,10 @@ pub(super) fn runtime_loop(
         if !run_protocol_step(&mut client, &mut dispatcher, &mut dispatch_buffers) {
             break;
         }
+        if !client.domain_ready_for_typed_send() {
+            dispatcher.orders.interrupt_stop_losses();
+            dispatcher.strategy_history.interrupt();
+        }
 
         #[cfg(any(test, feature = "diagnostics"))]
         let tail_profile = crate::client::thread_cpu::ProfileTimer::start();
@@ -343,6 +347,7 @@ pub(super) fn runtime_loop(
             ProfilePhase::RuntimeTurn, turn_profile.elapsed(), u8::MAX, u8::MAX, 0,
         );
     }
+    dispatcher.orders.interrupt_stop_losses();
     if client.shutdown_requested() {
         startup_publisher.mark_disconnected();
     }
@@ -800,6 +805,7 @@ mod settings_refresh_tests;
 mod tests {
     mod guarded_orders;
     mod force_cancel;
+    mod history_and_stops;
     use super::*;
     use crate::commands::engine_api::ServerInfo;
     use crate::commands::market::{BaseCurrency, ExchangeCode};

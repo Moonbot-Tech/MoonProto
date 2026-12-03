@@ -12,6 +12,8 @@ mod apply_helpers;
 mod maintenance;
 mod guard;
 mod model;
+mod stop_loss;
+pub use stop_loss::{StopLossOutcome, StopLossResult, StopLossTicket};
 mod types;
 
 pub use self::model::Order;
@@ -100,6 +102,7 @@ impl Default for Orders {
 pub(crate) struct OrderState {
     read: Orders,
     mirrors: HashMap<u64, OrderMirror>,
+    stop_loss_requests: HashMap<u64, stop_loss::PendingStopLoss>,
     pending_removals: Vec<PendingRemoval>,
     tombstones: [u64; ORDER_TOMBSTONE_COUNT],
     tombstone_index: usize,
@@ -131,6 +134,7 @@ impl OrderState {
         Self {
             read: Orders::default(),
             mirrors: HashMap::new(),
+            stop_loss_requests: HashMap::new(),
             pending_removals: Vec::new(),
             tombstones: [0; ORDER_TOMBSTONE_COUNT],
             tombstone_index: 0,
@@ -162,6 +166,7 @@ impl OrderState {
     }
 
     fn remove_order_arc(&mut self, uid: u64) -> Option<Arc<Order>> {
+        self.finish_stop_loss(uid, StopLossOutcome::Unknown("order disappeared before confirmation"));
         self.read.map.remove(&uid)
     }
 
@@ -317,6 +322,7 @@ impl OrderState {
         for order in self.read.map.values() {
             events(OrderEvent::Removed(Arc::clone(order)));
         }
+        self.interrupt_stop_losses();
         self.read.map.clear();
         self.mirrors.clear();
         self.pending_removals.clear();
@@ -443,6 +449,7 @@ impl OrderState {
             (applied_mask, exact)
         };
 
+        self.observe_stop_loss(order_id, applied_mask);
         let should_attach = !self.read.map.contains_key(&order_id)
             && self
                 .mirrors

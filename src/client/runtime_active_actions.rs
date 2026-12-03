@@ -11,6 +11,9 @@ impl Client {
                 continue;
             }
             match action {
+                crate::events::ActiveAction::StrategyHistory(request) => {
+                    self.send_strategy_history_request(request);
+                }
                 crate::events::ActiveAction::SendApplicationIdentity => {
                     let application = &self.cfg.application;
                     self.send_typed_domain_cmd(crate::commands::ui::build_client_application(

@@ -7,6 +7,13 @@ use super::*;
 pub(super) const TRANSFER_ASSETS_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const STRATEGY_EDIT_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(45);
 
+fn reject_stop_loss(uid: u64, price: f64, reply: mpsc::Sender<crate::StopLossResult>) {
+    let _ = reply.send(crate::StopLossResult {
+        order_uid: uid, previous: None, requested_price: price,
+        outcome: crate::StopLossOutcome::Rejected("client is not ready"),
+    });
+}
+
 pub(super) fn engine_pending_deadline() -> Instant {
     Instant::now() + Duration::from_millis(crate::api_pending::DEFAULT_PENDING_TIMEOUT_MS as u64)
 }
@@ -42,6 +49,9 @@ pub(super) fn drain_commands_during_startup(
             }
             Ok(RuntimeCommand::GuardedOrder { reply, .. }) => {
                 let _ = reply.send(false);
+            }
+            Ok(RuntimeCommand::StopLoss { uid, price, reply }) => {
+                reject_stop_loss(uid, price, reply);
             }
             Ok(cmd) => deferred.push_back(cmd),
             Err(mpsc::TryRecvError::Empty) => return (false, false),
@@ -99,6 +109,24 @@ pub(super) fn handle_command(
     pending: &mut RuntimePending,
 ) -> bool {
     match cmd {
+        RuntimeCommand::StopLoss { uid, price, reply } => {
+            if !client.domain_ready_for_typed_send() {
+                reject_stop_loss(uid, price, reply);
+                return false;
+            }
+            let Some(payload) = dispatcher.orders.begin_stop_loss(uid, price, reply, Instant::now()) else { return false };
+            if !client.send_order_command_payload(payload) {
+                dispatcher.orders.finish_stop_loss(uid, crate::StopLossOutcome::Unknown("stop command could not be dispatched"));
+            }
+            true
+        }
+        RuntimeCommand::StrategyHistory { request, reply } => {
+            dispatcher.strategy_history.begin(request, reply, Instant::now());
+            if !client.send_strategy_history_request(request) {
+                dispatcher.strategy_history.fail(request.uid, crate::StrategyHistoryError::Unavailable);
+            }
+            false
+        }
         RuntimeCommand::Stop => false,
         RuntimeCommand::SubscribeOrderBook(name) => {
             client.subscribe_orderbook(&name);

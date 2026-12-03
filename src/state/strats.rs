@@ -219,6 +219,7 @@ impl StratsState {
                 })
             }
             StratCommand::Unknown { .. } => None,
+            StratCommand::HistoryPage(_) => None,
         }
     }
 

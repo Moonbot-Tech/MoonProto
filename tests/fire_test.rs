@@ -25,6 +25,10 @@
 //! # high_loss_timeout_secs = 60
 //! ```
 //!
+//! Full FireTest also verifies core-confirmed per-position SL changes and N11
+//! strategy-edit history. Set MOONPROTO_FIRETEST_EXPECT_HISTORY_UNAVAILABLE=1
+//! only for an explicit compatibility run against a core without edit history.
+//!
 //! Profiles:
 //! - `MOONPROTO_FIRETEST_PROFILE=quick` — public `MoonClient` path, <=30s
 //!   target health gate:
@@ -88,6 +92,8 @@ mod core_management;
 mod history_compare;
 #[path = "fire_test/n2_controls.rs"]
 mod n2_controls;
+#[path = "fire_test/strategy_history.rs"]
+mod strategy_history;
 
 use moonproto::client::{set_err_emu, ErrEmuDiagnostics, ErrEmuSlicedDatagramDiagnostics};
 use moonproto::commands::{
@@ -9896,6 +9902,7 @@ fn run_order_lifecycle_gate_body(
         .cloned()
         .expect("SellSet order must still be retained before PanicSell");
     let sell_price_before = filled_order.sell_order.actual_price;
+    strategy_history::check_stop_loss(cfg, a, b, &filled_order);
     let moved_sell_price = sell_price_before.max(ask) * 1.05;
     let closed_probe = FireTestClosedOrderProbe {
         server_uid,
@@ -11140,6 +11147,10 @@ fn fire_test_active_library_health() {
         assert!(
             restored,
             "client A did not receive a canonical strategy restore confirmation or client B missed it"
+        );
+        strategy_history::check_saved_edits(
+            &cfg, &mut a, &mut b, original_strategy.strategy_id, run_id,
+            &field, [&original_field_value, &mutated_field_value],
         );
 
         let before_blackhole = a.snapshot();

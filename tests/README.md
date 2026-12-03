@@ -36,6 +36,13 @@ application examples: some are intentionally low-level protocol guards.
   They do not require every intermediate phase event: a newer sell state can
   supersede the buy-completed snapshot. A deterministic regression checks delayed
   and duplicate buy-completed snapshots without rolling back the retained fill.
+  The filled position also receives an absolute SL change. The test requires a
+  fresh core confirmation, checks that both clients retain all other stop
+  settings unchanged, then restores the original settings.
+  Strategy mutation/restore must appear as two edits in the N11 core history.
+  An explicit compatibility run can set
+  `MOONPROTO_FIRETEST_EXPECT_HISTORY_UNAVAILABLE=1`; it requires an unavailable
+  result instead and does not count as live verification of N11 history.
   Both profiles also require two manual volumes/deltas refreshes on a separate
   client with no trade, orderbook, or candle subscription. Every retained market
   must receive finite values, the response must contain nonzero core volumes

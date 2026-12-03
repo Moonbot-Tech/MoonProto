@@ -220,6 +220,8 @@ pub use state::{OrderLine, OrderLinePoint, OrderLineSegment, OrderLinesEvent, Or
 // command submodules (`MoonTrade::move_all_sells`/`move_all_buys`,
 // `MoonCandles::request_coin_card`).
 pub use commands::candles::{DeepHistoryKind, DeepPrice};
+pub use state::{StrategyHistory, StrategyHistoryChange, StrategyHistoryEdit, StrategyHistoryError, StrategyHistoryTicket};
+pub use state::{StopLossOutcome, StopLossResult, StopLossTicket};
 pub use commands::trade::{MoveAllBuysParams, MoveAllSellsParams};
 pub use commands::ui::{EmuPencilPoint, EmuTradePoint};
 pub use events::{

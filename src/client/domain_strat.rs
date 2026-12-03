@@ -1,6 +1,10 @@
 ﻿use super::*;
 
 impl Client {
+    pub(crate) fn send_strategy_history_request(&self, request: crate::commands::strat_history::HistoryRequest) -> bool {
+        self.send_typed_domain_cmd(request.encode(), Command::Strat)
+    }
+
     // ====================================================================
     //  High-level Strat wrappers (Command::Strat, encrypted=true)
     //  Cover the Delphi MClient.SendStratCmd(T*Command.Create(...)) semantics.

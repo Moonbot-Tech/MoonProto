@@ -45,6 +45,49 @@ Normal terminal code observes decoded `StratsState`, `StrategySnapshot`, and
 `StrategySchema`; malformed or future-version protocol payloads are handled by
 the runtime without asking UI code to parse packet tails.
 
+## Core Edit History
+
+MoonBot 7.73 N11 records saved strategy edits on the core, including changes made
+while the Station and terminal were disconnected. Request an interval in UTC:
+
+```rust
+use moonproto::MoonTime;
+
+let pending = client.strategies().request_history(
+    strategy_id,
+    MoonTime::from_unix_millis(from_ms),
+    MoonTime::from_unix_millis(until_ms),
+)?;
+
+// Poll in the application's normal update loop; consume a completed result once.
+if let Some(history) = pending.try_result()? {
+    println!("History available since {}", history.since.unix_millis());
+    for edit in history.edits {
+        for change in edit.changes {
+            println!("{} {}: {} -> {}", edit.at.unix_millis(), change.field, change.old, change.new);
+        }
+    }
+}
+```
+
+The interval includes `from` and excludes `until`. ActiveLib reads all pages and
+assembles split values before decoding UTF-8. It does not change the retained
+strategy list. Entries retain the core's edit-ID order, including several edits
+at the same millisecond and changes that restore an earlier value.
+
+`history.since` is the archive's recording start, not the beginning of a complete
+reconstructed past. If `from < since`, show this coverage boundary. `client_id=0`
+means the core's local edit path; other IDs identify protocol clients, not human
+users. Field values are strings, preserving integer precision and the core's
+saved representation. JSON consumers should also encode the `u64` strategy and
+client IDs as decimal strings.
+
+`StrategyHistoryError::Unavailable` means no answer arrived within the normal
+request timeout. It must not be displayed as an empty history. A changed
+connection interrupts the request; core errors and invalid replies are returned
+as errors. This is a history of saved strategy edits, not proof of which values
+an already open position used after manual stop changes.
+
 ## Reading Strategy State
 
 ```rust

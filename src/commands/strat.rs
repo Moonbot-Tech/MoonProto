@@ -14,6 +14,7 @@
 //! - 8 — TStratSchema (S→C, Sliced, raw-deflate schema blob)
 //! - 9 — TDetectSignalCommand (S→C, High, chart detect/alert fact)
 //! - 10 — TStratRuntimeState (S→C, High, current global strategy run state)
+//! - 11/12 — core edit-history request/page (High/Sliced, version 4)
 //!
 //! ## Note on TStratSnapshot.Data
 //! `Data: bytes(Size)` is the serialized `TStrategySerializer` bin format (RTTI-driven,
@@ -260,6 +261,7 @@ pub enum StratCommand {
     Schema(StratSchema),
     DetectSignal(DetectSignalCommand),
     RuntimeState(StratRuntimeState),
+    HistoryPage(super::strat_history::HistoryPage),
     /// Header is valid, but protocol version is newer than this library can
     /// parse. Delphi registry marks this as `FSkipped` and returns the base
     /// command class.
@@ -277,7 +279,7 @@ pub enum StratCommand {
 impl StratCommand {
     /// Parse a TBaseStratCommand payload (after MPC_Strat dispatch in data_read_int).
     /// Wire-form: `cmd_id(1) + ver(2) + UID(8) + class-specific`.
-    /// Version gate: if `ver > 3`, return Skipped (Delphi registry
+    /// Version gate: unsupported newer versions return Skipped (Delphi registry
     /// `FSkipped` forward-compat path).
     #[doc(hidden)]
     pub fn parse(payload: &[u8]) -> Option<Self> {
@@ -293,6 +295,7 @@ impl StratCommand {
         let mut pos = 11usize;
 
         match cmd_id {
+            12 => super::strat_history::HistoryPage::parse(uid, &payload[11..]).map(Self::HistoryPage),
             CMD_SNAPSHOT_REQUEST => Some(StratCommand::SnapshotRequest { uid }),
             CMD_SNAPSHOT => {
                 // ServerEpoch:UInt64(8) + ClientMaxLastDate:UInt64(8) + Size:Cardinal(4) + Full:bool(1) + Data:bytes(Size)

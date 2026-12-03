@@ -20,8 +20,10 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.73 N10",
-        comment: "7.73 N10 adds settings().request_core_restart() for Windows and Linux systemd cores, \
+        minimum_core_version: "7.73 N11",
+        comment: "7.73 N11 adds strategies().request_history() for saved core-side strategy edits, including edits made while clients were offline. \
+                  The result reports when recording began. orders().set_stop_loss() uses the existing order protocol and waits for core confirmation. \
+                  7.73 N10 adds settings().request_core_restart() for Windows and Linux systemd cores, \
                   and records the stable application ID and comment supplied through ClientConfig::with_application(). \
                   Updated 7.73 N9 cores provide the configured public exchange API key in server_info().api_key, refreshed with server identity. \
                   7.73 N8 discovers the latest published test build for the core's platform and supports settings().check_test_update(). \

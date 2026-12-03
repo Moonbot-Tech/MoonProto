@@ -67,6 +67,7 @@ impl ActiveDispatchContext {
 }
 
 pub(crate) enum ActiveAction {
+    StrategyHistory(crate::commands::strat_history::HistoryRequest),
     SendApplicationIdentity,
     RequestMarketsList,
     RequestUpdateMarketsList,
@@ -218,6 +219,10 @@ impl EventDispatcher {
         // a new one (hard reconnect via `WantNewHello` or a server restart with a new ST).
         let current_token = ctx.server_token;
         if current_token != self.last_known_server_token {
+            if self.last_known_server_token != 0 {
+                self.strategy_history.interrupt();
+                self.orders.interrupt_stop_losses();
+            }
             let request = ctx.subscription_registry.lock().chart_text_state.clone();
             self.chart_text.clear_snapshots();
             if let Some(request) = request {
@@ -250,6 +255,8 @@ impl EventDispatcher {
             && self.last_known_peer_app_token != 0
             && self.last_known_peer_app_token != ctx.peer_app_token
         {
+            self.strategy_history.interrupt();
+            self.orders.interrupt_stop_losses();
             self.news.clear_for_new_world();
             self.settings.test_update = None;
             self.settings.problems = Default::default();

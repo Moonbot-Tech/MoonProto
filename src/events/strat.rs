@@ -25,8 +25,13 @@ impl EventDispatcher {
         true
     }
 
-    pub(super) fn client_new_data_strat(&mut self, payload: &[u8], out: &mut Vec<Event>) {
+    pub(super) fn client_new_data_strat(&mut self, payload: &[u8], out: &mut Vec<Event>, actions: &mut Vec<super::ActiveAction>) {
         match StratCommand::parse(payload) {
+            Some(StratCommand::HistoryPage(page)) => {
+                if let Some(request) = self.strategy_history.on_page(page, std::time::Instant::now()) {
+                    actions.push(super::ActiveAction::StrategyHistory(request));
+                }
+            }
             Some(cmd_v) => self.process_strat_command(cmd_v, out),
             None => Self::push_parse_failed(out, Command::Strat, payload),
         }

@@ -287,6 +287,23 @@ impl MoonOrders {
         Ok(OrderActionTicket { reply: receiver })
     }
 
+    /// Set only the stop-loss of an open position to an absolute price.
+    ///
+    /// The runtime reads the current order, preserves spread/trailing/take-profit settings,
+    /// then sends the existing stop operation. Poll the ticket for `Applied`, `Unchanged`,
+    /// `Rejected`, or `Unknown`; only a received core stop section can confirm application.
+    /// A timeout never starts another application request.
+    pub fn set_stop_loss(
+        &self,
+        order: impl Into<OrderTarget>,
+        price: f64,
+    ) -> Result<crate::StopLossTicket, MoonClientError> {
+        let uid = order.into().uid();
+        let (reply, receiver) = mpsc::channel();
+        self.tx.send(RuntimeCommand::StopLoss { uid, price, reply }).map_err(|_| MoonClientError::RuntimeStopped)?;
+        Ok(crate::StopLossTicket { order_uid: uid, reply: receiver })
+    }
+
     /// Update Stops for one tracked order.
     ///
     /// Set the stop-loss / trailing / take-profit values you want; the runtime
@@ -1775,6 +1792,30 @@ pub struct MoonStrategies<'a> {
 }
 
 impl MoonStrategies<'_> {
+    /// Read the core's saved edits in `[from, until)` UTC. Requires MoonBot 7.73 N11.
+    ///
+    /// ActiveLib assembles every page and split UTF-8 value. Poll the returned ticket;
+    /// the result's `since` marks when the core started recording. This never changes
+    /// the live strategy list or asks the application to manage pagination.
+    pub fn request_history(
+        &self,
+        strategy_id: u64,
+        from: crate::MoonTime,
+        until: crate::MoonTime,
+    ) -> Result<crate::StrategyHistoryTicket, MoonClientError> {
+        let from_ms = from.unix_millis();
+        let until_ms = until.unix_millis();
+        if strategy_id == 0 || from_ms < 0 || until_ms <= from_ms {
+            return Err(MoonClientError::InvalidStrategyHistoryRange);
+        }
+        let (reply, receiver) = mpsc::channel();
+        let request = crate::commands::strat_history::HistoryRequest {
+            uid: rand::random(), strategy_id, from_ms, until_ms, after_id: 0, offset: 0,
+        };
+        self.client.send_no_reply(RuntimeCommand::StrategyHistory { request, reply })?;
+        Ok(crate::StrategyHistoryTicket { reply: receiver })
+    }
+
     /// Request and adopt the core's complete strategy list without reconnecting.
     ///
     /// Requires MoonBot 7.72 L7. Success replaces strategies, order and folders,

@@ -135,6 +135,7 @@ impl<T: Clone> CowState<T> {
 pub(crate) struct EventDispatcher {
     pub(crate) orders: OrderState,
     pub(crate) order_line_requests: crate::state::order_lines::OrderLineRequests,
+    pub(crate) strategy_history: crate::state::strategy_history::StrategyHistoryRequests,
     pub(crate) reports: ReportReplicationState,
     pub(crate) order_books: CowState<OrderBooks>,
     pub(crate) trades: CowState<TradesState>,
@@ -263,6 +264,7 @@ impl Default for EventDispatcher {
         Self {
             orders: OrderState::default(),
             order_line_requests: Default::default(),
+            strategy_history: Default::default(),
             reports: ReportReplicationState::default(),
             order_books: CowState::default(),
             trades: CowState::default(),
@@ -447,6 +449,8 @@ impl EventDispatcher {
     }
 
     pub(crate) fn tick_trace_timeouts(&mut self, now: std::time::Instant) {
+        self.strategy_history.tick(now);
+        self.orders.tick_stop_losses(now);
         let mut events = Vec::new();
         self.reports.traces.tick(now, &mut events);
         self.queued_events.extend(events.into_iter().map(Event::Report));
@@ -946,7 +950,7 @@ impl EventDispatcher {
             Command::Balance => {
                 self.client_new_data_balance(payload, now_ms, history_now_time_days, out, actions)
             }
-            Command::Strat => self.client_new_data_strat(payload, out),
+            Command::Strat => self.client_new_data_strat(payload, out, actions),
             Command::UI => self.client_new_data_ui(payload, out),
             Command::API => {
                 self.client_new_data_api(payload, now_ms, history_now_time_days, active_ctx, out, parsed_api)
