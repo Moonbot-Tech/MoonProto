@@ -17,6 +17,7 @@ pub(crate) mod arb;
 pub(crate) mod balance;
 pub(crate) mod candles;
 pub(crate) mod order_lines;
+pub(crate) mod report_chart;
 pub(crate) mod chunked_response;
 pub(crate) mod engine_api;
 pub(crate) mod engine_request;

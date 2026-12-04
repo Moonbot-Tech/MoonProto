@@ -103,6 +103,7 @@ pub(super) fn runtime_loop(
         if !client.domain_ready_for_typed_send() {
             dispatcher.orders.interrupt_stop_losses();
             dispatcher.strategy_history.interrupt();
+            dispatcher.report_charts.interrupt();
         }
 
         #[cfg(any(test, feature = "diagnostics"))]
@@ -828,6 +829,7 @@ mod tests {
     mod guarded_orders;
     mod force_cancel;
     mod history_and_stops;
+    mod report_chart;
     mod market_switch;
     use super::*;
     use crate::commands::engine_api::ServerInfo;

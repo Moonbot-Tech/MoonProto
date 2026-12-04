@@ -331,6 +331,71 @@ synthetic rows; old cores lack the columns entirely. History is not backfilled.
 The creation time does not reconstruct earlier limit prices or moves: use
 [archived traces](#archived-order-traces) for the actual saved order path.
 
+## Saved Trade Chart
+
+MoonBot **7.73 N12** supports `client.reports().request_chart(report_uid, sections)`.
+Use the report row's signed `ReportUID`, including negative values, rather than
+`newRecID` or a live order UID. Request only the sections the open chart needs:
+
+```rust
+use moonproto::ReportChartSections;
+
+let ticket = client.reports().request_chart(
+    report_uid,
+    ReportChartSections::TRADES | ReportChartSections::ORDER_LINES,
+)?;
+
+// Poll from the application's normal update loop; this never blocks.
+match ticket.try_result() {
+    Ok(Some(chart)) => display_saved_chart(chart),
+    Ok(None) => {}, // Still downloading.
+    Err(error) => show_chart_error(&error),
+}
+```
+
+`MINI_CANDLES`, `PRICES`, and `ALL` are also available. Each call returns an
+independent ticket, including simultaneous requests for the same trade with
+different section selections. Consume its result once and stop polling after
+success or error. The library assembles reordered pages, ignores duplicates,
+and extends the normal request timeout only for new data belonging to that
+request. A connection change interrupts the request. There is no automatic
+repeat download, subscription, persistent cache, or merge into live market history.
+
+The result contains four optional sections:
+
+- `trades`: saved trades as `TradeHistoryRow`. `qty` retains its original sign;
+  use `is_buy()` and `quantity()` for side and absolute volume.
+- `order_lines`: main `segments` and original move `figures`, kept separately.
+  A segment without a figure and a figure without a segment are both valid.
+  Associate them by **native_order_id and order_type within this snapshot**;
+  `native_order_id=None` is not an identity. Do not treat it as a live protocol
+  UID or infer a neighboring order's strategy. `own_leg` identifies the trade's
+  own segment; `emulator=None` means that mode is unknown.
+- `mini_candles`: chronological `MiniCandle` rows with trade count, min/max price,
+  buy volume and sell volume. These are not OHLC candles.
+- `prices`: independent chronological `last_price`, `last_avg_price`, and
+  `mark_price` series, each with its own timestamps. No values are synthesized.
+
+All times are already UTC `MoonTime` values: do not apply the core's timezone
+offset again. Order prices and geometry retain `f64` precision. Figure points
+keep their original drawing order, including equal timestamps; use the
+[geometry rules below](#geometry), without simplifying or sorting those points.
+No unconfirmed temporary endpoint is included. Orders are selected by lifetime
+overlap with the interval from six hours before purchase through trade closure;
+their saved endpoints and move points are not clipped to that interval.
+
+`None` means the section was not returned or is unsupported. A present empty
+section is a successful empty result. A present `prices` section can have any
+of its three arrays empty independently.
+
+`ReportChartError::FileUnavailable` means the core cannot access the saved file
+**now**. Its filename may be written after the closed report row, or the file
+may never have been saved or may have been deleted. Allow another explicit
+request; do not permanently cache this error as an empty chart. `Core(text)`
+preserves a core refusal, including a full response queue. `TimedOut`,
+`Interrupted`, and `InvalidResponse` are distinct failures; none publishes a
+partial chart. The core's private chart-file format is not part of the SDK API.
+
 ## Archived Order Traces
 
 Use `client.reports().request_traces(report_uid)` to fetch the saved buy/sell

@@ -74,6 +74,7 @@ pub(super) enum RuntimeCommand {
     },
     ReportSchemaRefresh,
     ReportTraces(crate::state::ReportTraceTicket),
+    ReportChart { uid: u64, report_uid: i64, sections: crate::ReportChartSections, reply: crate::state::report_chart::ChartReply },
     OrderLines(crate::OrderLinesTicket),
     ReportSync {
         ticket: crate::state::ReportSyncTicket,
@@ -287,6 +288,7 @@ impl RuntimeCommand {
             Self::ReportAliveMap { .. } => (62, 1),
             Self::ReportTraces(_) => (63, 1),
             Self::OrderLines(_) => (64, 1),
+            Self::ReportChart { .. } => (98, 1),
             #[cfg(any(test, feature = "diagnostics"))]
             Self::DebugOutgoingBlackhole(_) => (56, 0),
             #[cfg(any(test, feature = "diagnostics"))]

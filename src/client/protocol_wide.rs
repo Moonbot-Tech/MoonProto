@@ -73,6 +73,7 @@ impl ProtocolCore<'_> {
             }
             if let Ok(at) = u64::try_from(at) {
                 mode.dispatcher.order_line_requests.on_progress(uid, self.client._start + Duration::from_millis(at));
+                mode.dispatcher.report_charts.on_progress(uid, self.client._start + Duration::from_millis(at));
             }
         }
         if let Some(bytes) = delivered {

@@ -22,6 +22,7 @@ pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
         minimum_core_version: "7.73 N12",
         comment: "7.73 N12 reports the IDs of actually running strategies through snapshot().strats().active_strategy_ids(), independently of checkbox selection. \
+                  N12 also adds reports().request_chart() for selected typed sections of a saved trade chart. \
                   7.73 N11 adds strategies().request_history() for saved core-side strategy edits, including edits made while clients were offline. \
                   The result reports when recording began. N11 also confirms orders().set_stop_loss() by its exact action ID and returns the core's previous settings. \
                   N11 adds settings().set_spot_currency() and server_info().spot_currencies; all clients automatically initialize fresh market state after a currency or DEX change. \

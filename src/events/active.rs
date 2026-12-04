@@ -222,6 +222,7 @@ impl EventDispatcher {
             if self.last_known_server_token != 0 {
                 self.strats.clear_runtime();
                 self.strategy_history.interrupt();
+                self.report_charts.interrupt();
                 self.orders.interrupt_stop_losses();
             }
             let request = ctx.subscription_registry.lock().chart_text_state.clone();
@@ -257,6 +258,7 @@ impl EventDispatcher {
             && self.last_known_peer_app_token != ctx.peer_app_token
         {
             self.strategy_history.interrupt();
+            self.report_charts.interrupt();
             self.orders.interrupt_stop_losses();
             self.strats.clear_runtime();
             self.news.clear_for_new_world();

@@ -216,6 +216,8 @@ pub use commands::ui::{
 };
 pub use state::{StrategyEdit, StrategyEditStatus};
 pub use state::{OrderLine, OrderLinePoint, OrderLineSegment, OrderLinesEvent, OrderLinesTicket};
+pub use state::{ReportChart, ReportChartSections, ReportChartTicket, ReportChartError,
+    ReportChartOrderLines, ReportChartOrder, ReportChartFigure, ReportChartPrice, ReportChartPrices};
 // Parameter types named by public high-level handle methods but defined in
 // command submodules (`MoonTrade::move_all_sells`/`move_all_buys`,
 // `MoonCandles::request_coin_card`).

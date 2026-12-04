@@ -17,6 +17,9 @@
 pub(crate) mod account;
 pub(crate) mod balances;
 pub(crate) mod order_lines;
+pub(crate) mod report_chart;
+pub use report_chart::{ReportChart, ReportChartSections, ReportChartTicket, ReportChartError,
+    ReportChartOrderLines, ReportChartOrder, ReportChartFigure, ReportChartPrice, ReportChartPrices};
 pub use order_lines::{OrderLine, OrderLinePoint, OrderLineSegment, OrderLinesEvent, OrderLinesTicket};
 pub(crate) mod chart_ui;
 pub(crate) mod coin_card_candles;

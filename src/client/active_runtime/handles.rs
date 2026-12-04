@@ -22,13 +22,26 @@ pub struct MoonOrders {
 /// Report database replication handle.
 ///
 /// The handle only submits non-blocking intent. Typed schema/page/row results
-/// arrive through [`crate::Event::Report`].
+/// arrive through [`crate::Event::Report`]. Saved chart requests return a typed result ticket.
 #[derive(Clone)]
 pub struct MoonReports {
     pub(super) tx: RuntimeSender,
 }
 
 impl MoonReports {
+    /// Request selected sections of the saved chart for one report row (MoonBot 7.73 N12).
+    ///
+    /// Negative `report_uid` values are valid. Poll the returned ticket for typed data;
+    /// ActiveLib assembles pages and tracks download progress without changing live history.
+    /// `FileUnavailable` permits a later explicit request; it is not a successful empty chart.
+    pub fn request_chart(&self, report_uid: i64, sections: crate::ReportChartSections) -> Result<crate::ReportChartTicket, MoonClientError> {
+        let request_id = random_nonzero_u64();
+        let (reply, receiver) = mpsc::channel();
+        self.tx.send(RuntimeCommand::ReportChart { uid: request_id, report_uid, sections, reply })
+            .map_err(|_| MoonClientError::RuntimeStopped)?;
+        Ok(crate::ReportChartTicket { request_id, report_uid, sections, reply: receiver })
+    }
+
     /// Request archived own/inherited order traces for one report row.
     ///
     /// Call when opening a trade chart whose traces are not cached locally.

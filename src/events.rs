@@ -135,6 +135,7 @@ impl<T: Clone> CowState<T> {
 pub(crate) struct EventDispatcher {
     pub(crate) orders: OrderState,
     pub(crate) order_line_requests: crate::state::order_lines::OrderLineRequests,
+    pub(crate) report_charts: crate::state::report_chart::ReportChartRequests,
     pub(crate) strategy_history: crate::state::strategy_history::StrategyHistoryRequests,
     pub(crate) reports: ReportReplicationState,
     pub(crate) order_books: CowState<OrderBooks>,
@@ -264,6 +265,7 @@ impl Default for EventDispatcher {
         Self {
             orders: OrderState::default(),
             order_line_requests: Default::default(),
+            report_charts: Default::default(),
             strategy_history: Default::default(),
             reports: ReportReplicationState::default(),
             order_books: CowState::default(),
@@ -449,6 +451,7 @@ impl EventDispatcher {
     }
 
     pub(crate) fn tick_trace_timeouts(&mut self, now: std::time::Instant) {
+        self.report_charts.tick(now);
         self.strategy_history.tick(now);
         self.orders.tick_stop_losses(now);
         let mut events = Vec::new();

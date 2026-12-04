@@ -12,6 +12,9 @@ impl EventDispatcher {
         out: &mut Vec<Event>,
     ) {
         match TradeCommand::parse_for_apply(payload) {
+            Some(TradeCommand::ReportChartPage(page)) => {
+                self.report_charts.on_page(page, std::time::Instant::now());
+            }
             Some(TradeCommand::StopLossResult { action_id, order_id, previous }) => {
                 self.orders.complete_stop_loss(action_id, order_id, previous);
             }

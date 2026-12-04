@@ -127,6 +127,13 @@ pub(super) fn handle_command(
             }
             false
         }
+        RuntimeCommand::ReportChart { uid, report_uid, sections, reply } => {
+            dispatcher.report_charts.begin(uid, report_uid, reply, Instant::now());
+            if !client.send_trade(crate::commands::report_chart::build_request(uid, report_uid, sections)) {
+                dispatcher.report_charts.fail(uid, crate::ReportChartError::Interrupted);
+            }
+            false
+        }
         RuntimeCommand::Stop => false,
         RuntimeCommand::SubscribeOrderBook(name) => {
             client.subscribe_orderbook(&name);

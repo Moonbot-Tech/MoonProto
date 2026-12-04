@@ -131,6 +131,73 @@ fn wide_runtime_delivers_slow_encrypted_message_once_and_reports_only_its_data_t
 }
 
 #[test]
+fn report_chart_wide_progress_survives_slow_delivery_and_late_binding_with_or_without_compression() {
+    for compressed in [false, true] {
+        let (_server, mut client) = client_pair();
+        let mut dispatcher = EventDispatcher::new();
+        let (reply, result) = std::sync::mpsc::channel();
+        let (other_reply, other) = std::sync::mpsc::channel();
+        dispatcher.report_charts.begin(42, -7, reply, client._start);
+        dispatcher.report_charts.begin(43, -7, other_reply, client._start);
+        let mut mode = RunMode::new(&mut dispatcher);
+        let mut page = vec![62, 4, 0];
+        page.extend_from_slice(&42u64.to_le_bytes());
+        page.extend_from_slice(&[0, 0, 1, 0, 1, 0, 200]);
+        page.extend_from_slice(&2000u32.to_le_bytes());
+        page.extend((0..2000).map(|i| (i % 251) as u8)); // Unknown section is safely skipped.
+        let (cmd, body) = if compressed { Client::maybe_compress(Command::Order.to_byte(), &page) }
+            else { (Command::Order.to_byte(), std::borrow::Cow::Borrowed(page.as_slice())) };
+        assert_eq!(cmd & COMPRESSED_FLAG != 0, compressed);
+        let mut plain = vec![0, 0];
+        plain.extend_from_slice(&(wide::MSG_BIT | 1).to_le_bytes());
+        plain.extend_from_slice(&[cmd, 0]);
+        plain.extend_from_slice(&body);
+        let wire = crypto::encrypt_with_cipher(&crypto::cipher_from_key(&[3; 16]), &plain, &[]);
+        let block_size = (wire.len() / 20).max(1);
+        for (i, part) in wire.chunks(block_size).enumerate() {
+            let now = i as i64 * 1000;
+            let mut frame = Vec::new();
+            wide::DataHeader { id: 7, block: i as u16, last: (i + 1) * block_size >= wire.len() }.write(&mut frame);
+            frame.extend_from_slice(part);
+            route(&mut client, &mut mode, Command::WideData, &frame, now);
+            if i == 8 {
+                let mut bind = Vec::new();
+                wide::ReplyTo { id: 7, uid: 42 }.write(&mut bind);
+                route(&mut client, &mut mode, Command::WideReplyTo, &bind, now + 500);
+            }
+            route(&mut client, &mut mode, Command::WideData, &frame, now + 900);
+            mode.dispatcher.report_charts.tick(client._start + Duration::from_millis(now as u64 + 950));
+        }
+        let chart = result.try_recv().unwrap().unwrap();
+        assert_eq!(chart.report_uid, -7);
+        assert!(chart.trades.is_none());
+        assert_eq!(other.try_recv().unwrap(), Err(crate::ReportChartError::TimedOut));
+        assert!(result.try_recv().is_err());
+    }
+}
+
+#[test]
+fn report_chart_repeated_wide_fragments_and_reply_to_do_not_keep_it_alive() {
+    let (_server, mut client) = client_pair();
+    let mut dispatcher = EventDispatcher::new();
+    let (reply, result) = std::sync::mpsc::channel();
+    dispatcher.report_charts.begin(42, 1, reply, client._start);
+    let mut mode = RunMode::new(&mut dispatcher);
+    let mut bind = Vec::new();
+    wide::ReplyTo { id: 7, uid: 42 }.write(&mut bind);
+    let mut frame = Vec::new();
+    wide::DataHeader { id: 7, block: 0, last: false }.write(&mut frame);
+    frame.extend_from_slice(&[7; 40]);
+    route(&mut client, &mut mode, Command::WideData, &frame, 1000);
+    route(&mut client, &mut mode, Command::WideReplyTo, &bind, 1000);
+    let limit = crate::api_pending::DEFAULT_PENDING_TIMEOUT_MS;
+    route(&mut client, &mut mode, Command::WideData, &frame, limit);
+    route(&mut client, &mut mode, Command::WideReplyTo, &bind, limit);
+    mode.dispatcher.report_charts.tick(client._start + Duration::from_millis((limit + 1000) as u64));
+    assert_eq!(result.try_recv().unwrap(), Err(crate::ReportChartError::TimedOut));
+}
+
+#[test]
 fn wide_replay_namespace_survives_ordinary_traffic_but_rejects_wrong_path() {
     let cipher = crypto::cipher_from_key(&[3; 16]);
     let wire = encrypted(Command::Data, wide::MSG_BIT | 1, b"old wide data");
