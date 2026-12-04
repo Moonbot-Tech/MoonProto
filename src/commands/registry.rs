@@ -935,7 +935,7 @@ pub(crate) const STRAT_COMMANDS: &[CommandDescriptor] = &[
         10,
         "TStratRuntimeState",
         base = Base,
-        priority = High,
+        priority = Sliced,
         direction = Inbound
     ),
     cmd_desc!(Command::Strat, 11, "TStratHistoryRequest", base = Base, priority = High, direction = Outbound),
@@ -1416,8 +1416,8 @@ mod tests {
     fn descriptor_map_includes_strat_runtime_state() {
         let desc = find_descriptor(Command::Strat, 10).unwrap();
         assert_eq!(desc.name, "TStratRuntimeState");
-        assert_eq!(desc.priority, CommandPriority::High);
-        assert_eq!(desc.max_retries, 3);
+        assert_eq!(desc.priority, CommandPriority::Sliced);
+        assert_eq!(desc.max_retries, 6);
         assert_eq!(desc.unique_kind, UK_NONE);
         assert_eq!(desc.ukey, UKeyRule::None);
         assert_eq!(desc.direction, CommandDirection::Inbound);

@@ -25,8 +25,8 @@ impl EventDispatcher {
         use crate::commands::strat::StratCommand;
         use crate::commands::ui::UICommand;
 
-        // Recovery only fills missing initial states. A live update may overtake
-        // this Sliced reply, so an already received value must not be replaced.
+        // Unversioned recovery only fills missing states: a live update may
+        // overtake this reply. Versioned states use their own revision ordering.
         let settings = &mut self.settings;
         if let Some(state) = state.test_update {
             if let Some(event) = settings.apply(UICommand::TestUpdateState(state)) {
@@ -47,7 +47,7 @@ impl EventDispatcher {
                 }
             }
         }
-        if self.strats.strategies_running().is_none() {
+        if state.strategies.active.is_some() || self.strats.strategies_running().is_none() {
             if let Some(event) = self.strats.apply(StratCommand::RuntimeState(state.strategies)) {
                 self.queued_events.extend([Event::Strat(event)]);
             }
@@ -362,7 +362,7 @@ mod startup_tests {
         dispatcher.settings.apply(UICommand::RuntimeState(newer.runtime));
         dispatcher.settings.apply(UICommand::KernelLicenseState(newer.license));
         dispatcher.settings.hyperliquid_requests_left = Some(999);
-        dispatcher.strats.apply(StratCommand::RuntimeState(StratRuntimeState { strategies_running: false }));
+        dispatcher.strats.apply(StratCommand::RuntimeState(StratRuntimeState { strategies_running: false, active: None }));
         dispatcher.apply_startup_state(parse_startup_state(&data).unwrap());
         assert!(!dispatcher.settings.runtime_state.as_ref().unwrap().is_started);
         assert_eq!(dispatcher.settings.runtime_state.as_ref().unwrap().prepared_release_version, Some(773));

@@ -220,6 +220,7 @@ impl EventDispatcher {
         let current_token = ctx.server_token;
         if current_token != self.last_known_server_token {
             if self.last_known_server_token != 0 {
+                self.strats.clear_runtime();
                 self.strategy_history.interrupt();
                 self.orders.interrupt_stop_losses();
             }
@@ -257,6 +258,7 @@ impl EventDispatcher {
         {
             self.strategy_history.interrupt();
             self.orders.interrupt_stop_losses();
+            self.strats.clear_runtime();
             self.news.clear_for_new_world();
             self.settings.test_update = None;
             self.settings.problems = Default::default();

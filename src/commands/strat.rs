@@ -13,7 +13,7 @@
 //! - 7 — TStratSchemaRequest (C→S, empty)
 //! - 8 — TStratSchema (S→C, Sliced, raw-deflate schema blob)
 //! - 9 — TDetectSignalCommand (S→C, High, chart detect/alert fact)
-//! - 10 — TStratRuntimeState (S→C, High, current global strategy run state)
+//! - 10 — TStratRuntimeState (S→C, Sliced, current strategy run state)
 //! - 11/12 — core edit-history request/page (High/Sliced, version 4)
 //!
 //! ## Note on TStratSnapshot.Data
@@ -237,10 +237,11 @@ impl DetectSignalCommand {
 }
 
 /// `TStratRuntimeState` (CmdId=10). Server → client global strategy run state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StratRuntimeState {
     /// `IsRunningStrat` after the server first calculated it.
     pub strategies_running: bool,
+    pub(crate) active: Option<(u64, std::sync::Arc<[u64]>)>,
 }
 
 /// All parseable incoming MPC_Strat payloads.
@@ -425,9 +426,24 @@ impl StratCommand {
                     obj_uid,
                 }))
             }
-            CMD_RUNTIME_STATE => Some(StratCommand::RuntimeState(StratRuntimeState {
-                strategies_running: read_u8_zero_tail(payload, &mut pos) != 0,
-            })),
+            CMD_RUNTIME_STATE => {
+                let running = read_u8_zero_tail(payload, &mut pos) != 0;
+                let active = if pos >= payload.len() {
+                    None
+                } else {
+                    let revision = u64::from_le_bytes(payload.get(pos..pos + 8)?.try_into().ok()?);
+                    let count = u32::from_le_bytes(payload.get(pos + 8..pos + 12)?.try_into().ok()?) as usize;
+                    let bytes = payload.get(pos + 12..)?.get(..count.checked_mul(8)?)?;
+                    if revision == 0 || running != (count != 0) {
+                        return None;
+                    }
+                    let ids: Vec<_> = bytes.chunks_exact(8)
+                        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+                        .collect();
+                    Some((revision, ids.into()))
+                };
+                Some(StratCommand::RuntimeState(StratRuntimeState { strategies_running: running, active }))
+            }
             _ => Some(StratCommand::Unknown { cmd_id, uid }),
         }
     }

@@ -301,7 +301,7 @@ strategy can keep its old folder occupied, so that folder is retained for safety
 After exhausted delivery retries, a later Full or reconnect repairs the tree;
 there is no extra periodic folder-sync loop.
 
-## Global Strategy Runtime State
+## Strategy Runtime State
 
 The core also reports whether the global strategy engine is currently running.
 This is retained state, not a log message. A terminal reads it from the snapshot
@@ -316,7 +316,15 @@ match state.strats().strategies_running() {
 }
 ```
 
-The value is `None` only before the server has reported the first runtime
+With MoonBot **7.73 N12**, use `state.strats().active_strategy_ids()` for each row's running indicator. It returns the
+sorted IDs reported by this connection, including strategies whose checkbox
+has since been cleared. `Some(empty)` confirms that all strategies stopped;
+`None` means this connection has not received the list. A checkbox edit or its acknowledgement alone does
+not change execution. An update can change membership while the global flag
+remains true. Re-read the list on `StratEvent::RuntimeState`; the library rejects
+outdated revisions and clears the previous connection's runtime state on reconnect.
+
+The aggregate `strategies_running()` is `None` before the server has reported the first runtime
 state. After that, `Event::Strat(StratEvent::RuntimeState { .. })` is the
 signal to repaint buttons or restore a previous start/stop mode after a
 temporary test/editor operation:

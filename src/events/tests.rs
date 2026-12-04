@@ -4,6 +4,7 @@ mod problems;
 mod telegram;
 mod services;
 mod strategy_refresh;
+mod strategy_runtime;
 mod moon_streamer;
 mod compact_markets;
 mod client_identity_restart;

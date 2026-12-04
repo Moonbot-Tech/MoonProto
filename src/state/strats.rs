@@ -74,6 +74,7 @@ pub struct StratsState {
     snapshot_payload_cache: Option<Arc<StrategySnapshotPayloadCache>>,
     /// `None` until the server first reports `IsRunningStrat`.
     strategies_running: Option<bool>,
+    active_strategies: Option<(u64, Arc<[u64]>)>,
     schema_revision: u64,
     schema_failures: u64,
     schema_last_error: Option<String>,
@@ -213,6 +214,12 @@ impl StratsState {
             StratCommand::Skipped { .. } => None,
             StratCommand::Schema(schema) => Some(self.apply_schema_raw(schema.data)),
             StratCommand::RuntimeState(state) => {
+                if let Some((revision, _)) = &self.active_strategies {
+                    if state.active.as_ref().is_none_or(|(incoming, _)| incoming < revision) {
+                        return None;
+                    }
+                }
+                self.active_strategies = state.active;
                 self.strategies_running = Some(state.strategies_running);
                 Some(StratEvent::RuntimeState {
                     strategies_running: state.strategies_running,
@@ -288,6 +295,13 @@ impl StratsState {
         self.strategies_running
     }
 
+    /// Sorted IDs confirmed active by this core, independent of checkbox edits.
+    /// Requires MoonBot 7.73 N12. `None` means no list has arrived for this connection;
+    /// an empty slice is a confirmed stop.
+    pub fn active_strategy_ids(&self) -> Option<Arc<[u64]>> {
+        self.active_strategies.as_ref().map(|(_, ids)| Arc::clone(ids))
+    }
+
     pub fn has_folder(&self, folder_path: &str) -> bool {
         if folder_path.is_empty() {
             return true;
@@ -358,6 +372,11 @@ impl StratsState {
         self.by_id.is_empty()
     }
 
+    pub(crate) fn clear_runtime(&mut self) {
+        self.strategies_running = None;
+        self.active_strategies = None;
+    }
+
     pub fn clear(&mut self) {
         self.clear_entries();
         self.last_server_epoch = 0;
@@ -366,7 +385,7 @@ impl StratsState {
         self.schema_revision = 0;
         self.schema_failures = 0;
         self.schema_last_error = None;
-        self.strategies_running = None;
+        self.clear_runtime();
     }
 }
 

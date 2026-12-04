@@ -150,6 +150,43 @@ fn parse_runtime_state() {
 }
 
 #[test]
+fn runtime_membership_tracks_the_current_core_across_reordering_and_reconnect() {
+    fn packet(revision: u64, ids: &[u64]) -> Vec<u8> {
+        let mut data = vec![CMD_RUNTIME_STATE, 3, 0];
+        data.extend_from_slice(&0u64.to_le_bytes());
+        data.push(u8::from(!ids.is_empty()));
+        data.extend_from_slice(&revision.to_le_bytes());
+        data.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+        for id in ids {
+            data.extend_from_slice(&id.to_le_bytes());
+        }
+        data
+    }
+
+    let first = packet(1, &[11, 72]);
+    let second = packet(2, &[72]);
+    let stop = packet(3, &[]);
+    let mut connected = crate::state::StratsState::new();
+    let mut joined_later = crate::state::StratsState::new();
+    connected.apply(StratCommand::parse(&first).unwrap());
+    assert_eq!(connected.active_strategy_ids().as_deref(), Some([11, 72].as_slice()));
+    connected.apply(StratCommand::parse(&second).unwrap());
+    joined_later.apply(StratCommand::parse(&second).unwrap());
+    assert!(joined_later.apply(StratCommand::parse(&first).unwrap()).is_none());
+    assert_eq!(joined_later.active_strategy_ids(), connected.active_strategy_ids());
+    assert_eq!(connected.active_strategy_ids().as_deref(), Some([72].as_slice()));
+
+    joined_later.clear_runtime();
+    assert!(joined_later.active_strategy_ids().is_none());
+    for client in [&mut connected, &mut joined_later] {
+        client.apply(StratCommand::parse(&stop).unwrap());
+        assert_eq!(client.active_strategy_ids().as_deref(), Some([].as_slice()));
+        assert!(client.apply(StratCommand::parse(&second).unwrap()).is_none());
+    }
+    assert!(StratCommand::parse(&second[..second.len() - 1]).is_none());
+}
+
+#[test]
 fn parse_sell_price_update() {
     // CmdId=4 + ver=3 + UID=1 + strategy_id=99 + sell_price=123.45
     let mut payload = vec![CMD_SELL_PRICE_UPDATE, 0x03, 0x00];

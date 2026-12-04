@@ -178,6 +178,7 @@ fn runtime_state_tracks_server_strategy_run_flag() {
     let ev = s
         .apply(StratCommand::RuntimeState(StratRuntimeState {
             strategies_running: true,
+            active: None,
         }))
         .expect("runtime state must emit an event");
     assert!(matches!(
@@ -190,6 +191,7 @@ fn runtime_state_tracks_server_strategy_run_flag() {
 
     let _ = s.apply(StratCommand::RuntimeState(StratRuntimeState {
         strategies_running: false,
+        active: None,
     }));
     assert_eq!(s.strategies_running(), Some(false));
 
