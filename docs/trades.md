@@ -538,10 +538,12 @@ signal deltas remain in `snapshot.markets()`.
 use moonproto::{ClientConfig, state::MarketHistorySizing};
 
 let cfg = ClientConfig::new(host, port, master_key, mac_key)
+    .with_application(MY_APPLICATION_ID, "My trading application")
     .with_market_history(MarketHistorySizing::Auto);
 
 // Shorter retained tails for a memory-constrained terminal.
 let cfg = ClientConfig::new(host, port, master_key, mac_key)
+    .with_application(MY_APPLICATION_ID, "My trading application")
     .with_market_history(MarketHistorySizing::auto_with_budget_percent(75));
 ```
 
@@ -615,6 +617,7 @@ the archive seeds the chart, and the live stream extends it.
 use moonproto::{ClientConfig, TradesStreamMode, state::MarketHistorySizing};
 
 let cfg = ClientConfig::new(host, port, master_key, mac_key)
+    .with_application(MY_APPLICATION_ID, "My trading application")
     .with_market_history(MarketHistorySizing::compact_with_budget_percent(100));
 
 // After connecting with cfg, select the first pair to capture.

@@ -15,6 +15,7 @@ fn fire_test_core_restart() {
     };
     let clients: Vec<_> = (0..2).map(|_| MoonClient::connect(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode).with_client_id(rand::random())
             .with_market_history(MarketHistorySizing::fixed(history)),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
@@ -111,6 +112,7 @@ pub(super) fn run_settings_snapshot_check(cfg: &FireConfig, keys: ImportedKeys) 
 
     let client = MoonClient::connect(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode)
             .with_client_id(rand::random()),
         ConnectConfig::new(InitConfig {
@@ -216,6 +218,7 @@ fn fire_test_linux_update_status() {
     for _ in 0..2 {
         let client = MoonClient::connect(
             ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+                .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
                 .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
             ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
                 .with_connect_timeout(cfg.connect_timeout),

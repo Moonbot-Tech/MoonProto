@@ -20,12 +20,49 @@ use moonproto::{
     InitialStrategies, LifecycleEvent, MoonClient, TradesStreamMode,
 };
 
+const TEST_APPLICATION_ID: u64 = 0x827C_928F_5108_15CF;
+
 const STREAM_DURATION_SECS: u64 = 15;
+
+#[test]
+fn application_identity_is_required_by_every_connect_entry_point() {
+    let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp();
+    let mut edited = cfg.clone().with_application(TEST_APPLICATION_ID, "MoonProto SDK tests");
+    edited.application.id = 0; // Public fields must not bypass validation.
+    let invalid = [
+        cfg.clone(),
+        cfg.clone().with_application(0, "My application"),
+        cfg.clone().with_application(0xA282_6717_CAB9_E37E, "Renamed default"),
+        cfg.clone().with_application(TEST_APPLICATION_ID, ""),
+        cfg.with_application(TEST_APPLICATION_ID, " \t\n\u{2003}"),
+        edited,
+    ];
+    for cfg in invalid {
+        for entry in 0..3 {
+            let result = std::panic::catch_unwind(|| {
+                let connect = ConnectConfig::new(InitConfig::default());
+                match entry {
+                    0 => MoonClient::connect(cfg.clone(), connect),
+                    1 => MoonClient::connect_with_sink(cfg.clone(), connect, moonproto::MoonEventSink::callback(|_| {})),
+                    _ => MoonClient::connect_blocking(cfg.clone(), connect, Duration::ZERO),
+                }
+            });
+            let panic = match result {
+                Err(panic) => panic,
+                Ok(_) => panic!("connect entry {entry} accepted invalid identity {:?}", cfg.application),
+            };
+            let message = panic.downcast_ref::<&str>().copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap();
+            assert!(message.contains("ClientConfig::with_application"), "{message}");
+        }
+    }
+}
 
 #[test]
 fn report_clock_is_public_without_diagnostics_and_waits_for_ping() {
     let client = MoonClient::connect(
-        ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp(),
+        ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16])
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests").without_ntp(),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() }),
     ).unwrap();
     assert_eq!(client.server_time_delta_ms(), None);
@@ -96,7 +133,8 @@ fn runtime_smoke_full_happy_path() {
     let info = parse_key_info(&key_b64).expect("invalid MOONPROTO_KEY");
     println!("OK: key_import label={}", info.display_name);
 
-    let cfg = ClientConfig::new(&ip, port, info.keys.master_key, info.keys.mac_key);
+    let cfg = ClientConfig::new(&ip, port, info.keys.master_key, info.keys.mac_key)
+        .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests");
     let init = InitConfig {
         subscribe_logs: true,
         initial_strategies: Some(InitialStrategies::new(0, Vec::new())),

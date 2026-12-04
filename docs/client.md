@@ -21,6 +21,7 @@ let cfg = moonproto::ClientConfig::new(
     keys.master_key,
     keys.mac_key,
 )
+.with_application(MY_APPLICATION_ID, "My trading application")
 .with_transport_mode(transport_mode);
 let client = moonproto::MoonClient::connect(
     cfg,
@@ -50,7 +51,7 @@ if let Some(network) = info.network {
 
 - `transport_mode = TransportMode::V0`;
 - random `client_id`;
-- a stable generic `application` label (`MoonProto SDK application`);
+- a generic `application` placeholder, which must be replaced before connecting;
 - `ntp_host = Some("pool.ntp.org")` and uses one shared NTP syncer per process;
 - `refresh = RefreshConfig::default()` (`UpdateMarketsList` every 2 seconds and
   `CheckBinanceTags` every 60 seconds after Init).
@@ -72,6 +73,7 @@ use std::time::Duration;
 use moonproto::{ClientConfig, RefreshConfig, TransportMode};
 
 let cfg = ClientConfig::new(host, port, master_key, mac_key)
+    .with_application(MY_APPLICATION_ID, "My trading application")
     .with_transport_mode(TransportMode::V0)
     .with_client_id(12345)
     .without_ntp()
@@ -85,7 +87,7 @@ Struct literals are still supported for full control.
 
 ### Application identity
 
-Please identify each product built on this SDK with its own random, nonzero
+Identify each product built on this SDK with its own random, nonzero
 `u64` and a short description. Generate the number **once**, keep it in the
 application's source, and reuse it across installations, versions and connections:
 
@@ -103,8 +105,14 @@ application, not the user or machine; it is self-declared metadata, not a passwo
 or proof of authenticity. The transport `client_id` remains independently random.
 Keep the comment brief and free of personal data.
 
-The generic default is `A2826717CAB9E37E` / `MoonProto SDK application`.
-Independent applications should generate their own ID. Zero means unspecified.
+`MoonClient::connect`, `connect_with_sink` and `connect_blocking` assert in the
+calling thread **before starting the runtime or sending packets**, including in
+**Release**, if the ID is zero or the old generic SDK ID (`A2826717CAB9E37E`),
+or the description is empty/whitespace-only. The panic message points to
+`ClientConfig::with_application(...)`. This also applies to struct literals.
+The constructor signature is unchanged. If your application already has its own
+identity, **keep its existing ID**; no migration is needed. Do not copy the IDs
+used by this repository's examples or test tools.
 When passing an ID through JSON/JavaScript, preserve it as a hexadecimal string;
 a JavaScript `Number` cannot represent every `u64` exactly.
 

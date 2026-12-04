@@ -22,7 +22,9 @@ pub fn client_config(
         .network
         .map(|network| network.transport_mode)
         .unwrap_or(TransportMode::V0);
+    // This ID belongs to the SDK examples. Generate your own once for your product.
     let cfg = ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
+        .with_application(0xF76A_5961_148A_7355, "MoonProto SDK examples")
         .with_transport_mode(transport_mode);
     Ok((cfg, info))
 }

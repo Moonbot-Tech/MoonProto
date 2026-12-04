@@ -26,7 +26,8 @@
 //! };
 //!
 //! let keys = import_key(KEY_B64).expect("invalid MoonBot key");
-//! let cfg = ClientConfig::new("127.0.0.1", 3000, keys.master_key, keys.mac_key);
+//! let cfg = ClientConfig::new("127.0.0.1", 3000, keys.master_key, keys.mac_key)
+//!     .with_application(MY_APPLICATION_ID, "My trading application");
 //!
 //! let init = InitConfig {
 //!     initial_strategies: Some(InitialStrategies::new(

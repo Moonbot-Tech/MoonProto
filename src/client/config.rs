@@ -320,6 +320,7 @@ pub struct ClientConfig {
     /// randomly; override only for deterministic tools/tests.
     pub client_id: u64,
     /// Stable application identity, shared by all installations and versions of that application.
+    /// The generic default must be replaced before starting a `MoonClient`.
     pub application: ClientApplication,
     /// If `Some(host)`, `Client::new` acquires the process-level NTP syncer that
     /// updates `GlobalMPTimeOffset` about every 500 ms in the background. All
@@ -358,6 +359,7 @@ impl ClientConfig {
     /// Tests and offline tools can call [`Self::without_ntp`].
     /// Applications can select V1/V2 with [`Self::with_transport_mode`] when the
     /// server-side connection setting uses the same mode.
+    /// Set your product's identity with [`Self::with_application`] before connecting.
     pub fn new(
         server_ip: impl Into<String>,
         server_port: u16,
@@ -412,6 +414,8 @@ impl ClientConfig {
 
     /// Identify your application to the core. Generate a nonzero ID once and keep it stable.
     /// The comment is a short product description, not a user or machine identifier.
+    /// Connecting panics (also in release builds) if the ID is zero or the generic SDK
+    /// default (`0xA282_6717_CAB9_E37E`), or the comment is empty/whitespace-only.
     pub fn with_application(mut self, id: u64, comment: impl Into<String>) -> Self {
         self.application = ClientApplication { id, comment: comment.into() };
         self

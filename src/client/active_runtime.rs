@@ -71,12 +71,20 @@ impl MoonClient {
     /// as [`LifecycleEvent::ConnectFailed`]. Events are delivered through the
     /// default queue adapter and can be drained with [`Self::drain_events`] and
     /// [`Self::drain_lifecycle_events`].
+    ///
+    /// # Panics
+    /// Panics in the calling thread, including in release builds, if the application
+    /// ID is zero or the generic SDK default, or the description is blank.
+    /// Set your product's identity with [`ClientConfig::with_application`] before connecting.
     pub fn connect(cfg: ClientConfig, connect: ConnectConfig) -> Result<Self, MoonClientError> {
         let (sink, queue) = MoonEventSink::queue();
         Self::start_inner(cfg, connect, sink, Some(queue), None)
     }
 
     /// Start the Active Lib runtime with a custom event sink and return immediately.
+    ///
+    /// # Panics
+    /// Has the same application-identity requirements as [`Self::connect`].
     pub fn connect_with_sink(
         cfg: ClientConfig,
         connect: ConnectConfig,
@@ -100,6 +108,9 @@ impl MoonClient {
     /// timeout in `connect` so a precise [`ConnectError`] surfaces before this
     /// outer bound trips. The default queue adapter stays attached, so events can
     /// still be drained after this returns.
+    ///
+    /// # Panics
+    /// Has the same application-identity requirements as [`Self::connect`].
     pub fn connect_blocking(
         cfg: ClientConfig,
         connect: ConnectConfig,
@@ -130,6 +141,14 @@ impl MoonClient {
         event_queue: Option<Arc<MoonEventQueue>>,
         ready_tx: Option<mpsc::Sender<Result<(), ConnectError>>>,
     ) -> Result<Self, MoonClientError> {
+        assert!(
+            cfg.application.id != 0 && cfg.application.id != 0xA282_6717_CAB9_E37E,
+            "Set your own stable application ID with ClientConfig::with_application(...); zero and the generic SDK ID are not allowed"
+        );
+        assert!(
+            !cfg.application.comment.trim().is_empty(),
+            "Set a nonblank application description with ClientConfig::with_application(...)"
+        );
         let (tx, rx) = runtime_channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let runtime_shutdown = Arc::clone(&shutdown);
@@ -1422,7 +1441,8 @@ mod tests {
 
     #[test]
     fn disconnect_wait_finished_interrupts_startup_wait() {
-        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp();
+        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16])
+            .with_application(0x827C_928F_5108_15CF, "MoonProto SDK tests").without_ntp();
         let client = MoonClient::connect(
             cfg,
             ConnectConfig::new(InitConfig::default()).with_connect_timeout(Duration::from_secs(30)),
@@ -1442,7 +1462,8 @@ mod tests {
 
     #[test]
     fn wait_finished_releases_internal_snapshot_but_not_user_arc() {
-        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp();
+        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16])
+            .with_application(0x827C_928F_5108_15CF, "MoonProto SDK tests").without_ntp();
         let client = MoonClient::connect(
             cfg,
             ConnectConfig::new(InitConfig::default()).with_connect_timeout(Duration::from_secs(30)),
@@ -1461,7 +1482,8 @@ mod tests {
 
     #[test]
     fn connect_blocking_returns_error_on_failed_startup() {
-        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp();
+        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16])
+            .with_application(0x827C_928F_5108_15CF, "MoonProto SDK tests").without_ntp();
         let started = Instant::now();
         let result = MoonClient::connect_blocking(
             cfg,
@@ -1483,7 +1505,8 @@ mod tests {
 
     #[test]
     fn connect_with_sink_delivers_lifecycle_without_default_queue() {
-        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16]).without_ntp();
+        let cfg = ClientConfig::new("127.0.0.1", 9, [0; 16], [0; 16])
+            .with_application(0x827C_928F_5108_15CF, "MoonProto SDK tests").without_ntp();
         let (tx, rx) = mpsc::channel();
         let tx = Arc::new(Mutex::new(tx));
         let sink = MoonEventSink::callback(move |event| {

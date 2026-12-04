@@ -4,7 +4,9 @@ use moonproto::{BaseCurrency, NewOrderParams, OrderSide};
 fn connect(cfg: &FireConfig, keys: ImportedKeys, sizing: MarketHistorySizing) -> MoonClient {
     println!("SPOT connecting");
     MoonClient::connect_blocking(
-        ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key).with_transport_mode(cfg.transport_mode).with_market_history(sizing),
+        ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
+            .with_transport_mode(cfg.transport_mode).with_market_history(sizing),
         ConnectConfig::new(InitConfig::default())
             .with_connect_timeout(cfg.connect_timeout),
         cfg.connect_timeout + cfg.wait,

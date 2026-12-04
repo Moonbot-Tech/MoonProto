@@ -123,6 +123,8 @@ use moonproto::{
     StrategySnapshot, TradesStreamMode, TransportMode,
 };
 
+const TEST_APPLICATION_ID: u64 = 0x827C_928F_5108_15CF;
+
 const DEFAULT_FIRETEST_ERR_EMU_PERCENT: u8 = 10;
 const FIRETEST_HIGH_LOSS_ERR_EMU_PERCENT: u8 = 50;
 const FIRETEST_RECONNECT_MATH_ATTEMPTS: i32 = 10;
@@ -979,6 +981,7 @@ impl Session {
         );
         let client = MoonClient::connect(
             ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+                .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
                 .with_transport_mode(cfg.transport_mode)
                 .with_client_id(rand::random())
                 .with_market_history(market_history),
@@ -5995,6 +5998,7 @@ fn record_public_client_tick(
 fn run_manual_strategy_snapshot_check(cfg: &FireConfig, keys: ImportedKeys, supported: bool) {
     let client = MoonClient::connect_blocking(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
             .with_connect_timeout(cfg.connect_timeout),
@@ -6078,6 +6082,7 @@ fn run_manual_market_stats_check(cfg: &FireConfig, keys: ImportedKeys) {
 
     let client = MoonClient::connect(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode)
             .with_client_id(rand::random()),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
@@ -6160,6 +6165,7 @@ fn run_moonclient_public_smoke(
     };
     let client = MoonClient::connect(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode)
             .with_client_id(rand::random()),
         ConnectConfig::new(init).with_connect_timeout(cfg.connect_timeout),
@@ -10626,6 +10632,7 @@ fn fire_test_core_update_progress() {
     let _err_emu = ErrEmuGuard::set(0);
     let connect = || MoonClient::connect_blocking(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
             .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..Default::default() })
             .with_connect_timeout(cfg.connect_timeout),
@@ -10787,6 +10794,7 @@ fn run_telegram_state_gate(cfg: &FireConfig, keys: ImportedKeys) {
     for connection in 1..=2 {
         let client = MoonClient::connect_blocking(
             ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+                .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
                 .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
             ConnectConfig::new(InitConfig::default()).with_connect_timeout(cfg.connect_timeout),
             cfg.connect_timeout + cfg.wait,

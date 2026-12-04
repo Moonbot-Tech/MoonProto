@@ -102,6 +102,7 @@ use moonproto::{
 };
 
 fn start_moonproto(
+    application_id: u64, // Generate once for your product; keep it across versions.
     ui_sink: MoonEventSink,
 ) -> Result<MoonClient, Box<dyn std::error::Error>> {
     let key_b64 = std::env::var("MOONPROTO_KEY")?;
@@ -122,6 +123,7 @@ fn start_moonproto(
         .unwrap_or(TransportMode::V0);
 
     let cfg = ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
+        .with_application(application_id, "My trading application")
         .with_transport_mode(transport_mode);
 
     let client = MoonClient::connect_with_sink(
