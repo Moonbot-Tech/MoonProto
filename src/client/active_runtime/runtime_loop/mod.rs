@@ -831,6 +831,7 @@ mod tests {
     mod history_and_stops;
     mod report_chart;
     mod market_switch;
+    mod identity_refresh;
     use super::*;
     use crate::commands::engine_api::ServerInfo;
     use crate::commands::market::{BaseCurrency, ExchangeCode};
@@ -907,6 +908,27 @@ mod tests {
             error_msg: String::new(),
             data,
         }
+    }
+
+    fn identity_auth_response(uid: u64, account_id: i64) -> crate::commands::engine_api::EngineResponse {
+        let mut response = identity_response(uid, true);
+        response.method = EngineMethod::AuthCheck;
+        response.data = account_id.to_le_bytes().to_vec();
+        crate::commands::registry::write_string(&mut response.data, "account-address");
+        response.data.extend_from_slice(&0i32.to_le_bytes());
+        response.data.push(0);
+        crate::commands::registry::write_string(&mut response.data, &account_id.to_string());
+        response
+    }
+
+    fn finish_identity_auth(client: &mut Client, pending: &mut RuntimePending,
+        dispatcher: &mut crate::events::EventDispatcher, account_id: i64) {
+        let request = pending.server_info.as_ref().unwrap();
+        assert!(request.base_info.is_some());
+        let uid = request.request_uid;
+        client.take_send_queues_for_test();
+        client.pending_api.api_pending.dispatch(identity_auth_response(uid, account_id));
+        assert!(poll_server_info(client, pending, dispatcher));
     }
 
     #[test]
@@ -999,7 +1021,13 @@ mod tests {
         response.data.extend_from_slice(&1u32.to_le_bytes());
         crate::commands::registry::write_string(&mut response.data, "updated-public-key");
         assert!(client.pending_api.api_pending.dispatch(response).is_none());
-        assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        assert!(!poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(client.server_info().version_suffix.as_deref(), Some("R1"));
+        assert!(!dispatcher.snapshot().identity_is_current());
+        finish_identity_auth(&mut client, &mut pending, &mut dispatcher, 202);
+        assert_eq!(dispatcher.snapshot().auth_info().unwrap().binance_account_id, 202);
+        assert!(dispatcher.snapshot().identity_is_current());
+        client.take_send_queues_for_test(); // Ordinary domain recovery, after both replies.
         publish_snapshot(&dispatcher, &snapshot);
         assert_eq!(snapshot.read().as_ref().unwrap().server_info(), client.server_info());
         assert_eq!(client.server_info().version_suffix.as_deref(), Some("R2"));
@@ -1051,7 +1079,8 @@ mod tests {
         let mut response = identity_response(uid, true);
         response.data.truncate(response.data.len() - 4);
         client.pending_api.api_pending.dispatch(response);
-        assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        assert!(!poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        finish_identity_auth(&mut client, &mut pending, &mut dispatcher, 202);
         assert_eq!(client.server_info().server_version, Some(771));
         assert_eq!(client.server_info().version_suffix, None);
         assert_eq!(client.server_info().api_key, None);

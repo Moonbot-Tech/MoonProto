@@ -91,6 +91,9 @@ pub struct SettingsState {
 
 #[derive(Debug, Clone)]
 pub enum SettingsEvent {
+    /// A new connection/core invalidated retained problems, Telegram, watchdog and update states.
+    /// Re-read the snapshot to clear stale UI; normal core pushes and recovery continue automatically.
+    SessionReset,
     /// Test-build checking status or result changed; read `settings().test_update`.
     TestUpdateChanged,
     /// Full Telegram snapshot replaced. This is not an acknowledgement of an action.

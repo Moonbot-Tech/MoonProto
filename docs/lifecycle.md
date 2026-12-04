@@ -135,8 +135,47 @@ elapsed time. Restart the measurement when `local_port_change_count` changes.
 Publication is normally every 250 ms; polling faster cannot improve resolution.
 
 `ServerRestart` is emitted during a successful handshake when the peer app token
-changes. If the one-time Init has already completed, the following successful
-reconnect restores required Engine API state automatically.
+changes, including a full Hello after the previous transport session was lost.
+It detects the process change; it does not confirm that the core has finished
+initializing or that its new version has been read.
+
+### Fresh Version And Account After Restart
+
+Keep the existing `MoonClient` when restarting or updating the same core.
+The library refreshes both server version and account metadata and publishes
+`Event::IdentityUpdated` after publishing the associated snapshot:
+
+```rust
+if matches!(event, moonproto::Event::IdentityUpdated) {
+    if let Some(snapshot) = client.snapshot() {
+        if snapshot.identity_is_current() {
+            // These two values have been obtained from the same current process.
+            use_core_identity(snapshot.server_info(), snapshot.auth_info());
+        } else {
+            show_identity_refresh_pending();
+        }
+    }
+}
+```
+
+During refresh, `identity_is_current()` is false and `auth_info()` is `None`.
+The previous server description may remain visible, but must not confirm an
+update. Failed, missing or malformed replies retry at the normal request
+interval; `startup_status().state` stays `Reconnecting`. A successful refresh
+publishes the complete version/account pair together. Re-read the snapshot on
+`IdentityUpdated`, including the transition to an unknown account, and update
+the application's account grouping. The flag describes identity metadata,
+not connectivity or the freshness of every balance row; balances have their
+own events. An account ID of zero or an empty account string remains unknown,
+even in a freshly received reply; never substitute an ID from the previous process.
+
+For an update initiated by the terminal, wait for the refreshed identity after
+the core returns and compare its version/build suffix with the requested target.
+`Connected { fresh: false }` alone is insufficient. Do not replace the client
+just to re-read the version: replacing it discards its retained trade history.
+For the same market, history and subscription intent are preserved. A changed
+exchange, quote currency, DEX or prediction market still produces `MarketChanged`
+and the existing fresh initialization; handle that case separately.
 
 If an internal parser/dispatch bug panics while applying one incoming payload,
 `MoonClient` logs the error, drops that payload, clears unpublished event/action

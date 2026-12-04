@@ -366,6 +366,13 @@ impl EventDispatcher {
     ) {
         self.session_server_info = std::sync::Arc::new(server_info);
         self.session_auth_info = auth_info.map(std::sync::Arc::new);
+        self.queued_events.extend([Event::IdentityUpdated]);
+    }
+
+    pub(crate) fn invalidate_session_identity(&mut self) {
+        if self.session_auth_info.take().is_some() {
+            self.queued_events.extend([Event::IdentityUpdated]);
+        }
     }
 
     /// Read-only order state, keyed by server order UID.

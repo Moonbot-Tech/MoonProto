@@ -16,7 +16,7 @@ impl Client {
 
     /// Per-account metadata from the last successful `emk_AuthCheck`.
     ///
-    /// Filled automatically by the one-time Init sequence.
+    /// Filled automatically during Init and refreshed with BaseCheck after a core process change.
     /// Returns `None` before a successful AuthCheck, or if a successful response
     /// had a malformed mandatory AuthCheck payload.
     pub(crate) fn auth_info(&self) -> Option<&crate::commands::engine_api::AuthCheckResponse> {

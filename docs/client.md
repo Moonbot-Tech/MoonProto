@@ -448,13 +448,20 @@ from the application's normal UI timer while waiting for
 `LifecycleEvent::Ready`; no dedicated feed thread is required. See
 [Lifecycle Events](lifecycle.md#live-startup-status).
 
-`AuthCheck` follows the MoonBot core result ordering: a successful server response opens
+During initial startup, `AuthCheck` follows the MoonBot core result ordering: a successful server response opens
 the next init step even if the optional account payload cannot be parsed. When
 the payload is valid, `client.auth_info()` contains
 the parsed account metadata (`account_id`, `btc_address`, sub-account flag,
 transfer payload limit, and Hyperliquid DEX tail). When a successful AuthCheck
 payload is malformed, `auth_check_ok` remains true, `auth_info` stays `None`,
 and an internal non-fatal parse note is recorded.
+
+After a core process restart, Active Lib refreshes `BaseCheck` and `AuthCheck`
+on the existing client. It publishes the new version/account pair only when both
+replies are valid for that process; failed or malformed replies keep retrying.
+Use `Event::IdentityUpdated` and `snapshot.identity_is_current()` to distinguish
+the retained description from the confirmed new pair. See
+[restart identity recovery](lifecycle.md#fresh-version-and-account-after-restart).
 
 `ServerInfo::api_key`, returned by `client.server_info()`, is the public exchange
 API key configured on the core (updated MoonBot 7.73 N9 builds). Read it without cloning through

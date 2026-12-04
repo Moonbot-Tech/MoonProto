@@ -218,6 +218,10 @@ impl EventDispatcher {
         // fires only on a CHANGE of the token between an established session and
         // a new one (hard reconnect via `WantNewHello` or a server restart with a new ST).
         let current_token = ctx.server_token;
+        let new_session = current_token != 0 && self.last_known_server_token != 0
+            && self.last_known_server_token != current_token;
+        let new_core = ctx.peer_app_token != 0 && self.last_known_peer_app_token != 0
+            && self.last_known_peer_app_token != ctx.peer_app_token;
         if current_token != self.last_known_server_token {
             if self.last_known_server_token != 0 {
                 self.strats.clear_runtime();
@@ -231,10 +235,7 @@ impl EventDispatcher {
                 self.chart_text.set_visible_market(&request);
             }
         }
-        if current_token != 0
-            && self.last_known_server_token != 0
-            && self.last_known_server_token != current_token
-        {
+        if new_session {
             self.trades.full_reset_at(now_ms);
             self.order_books.reset_caches_keep_books();
             self.candle_tf_revisions.clear();
@@ -243,29 +244,25 @@ impl EventDispatcher {
             // ring first; live frames that overtake the sliced history are then
             // merged after that history by NewsState::apply_history.
             self.news.clear_for_hard_session();
+            log::info!(target: "moonproto::events",
+                "ServerToken changed ({:#x} -> {:#x}) - trades/orderbook/news session state reset",
+                self.last_known_server_token, current_token);
+        }
+        if new_session || new_core {
             self.settings.linux_update = None;
             self.settings.test_update = None;
             self.settings.problems = Default::default();
             self.settings.telegram = None;
             self.settings.watchdogs = None;
-            log::info!(target: "moonproto::events",
-                "ServerToken changed ({:#x} -> {:#x}) - trades/orderbook/news session state reset",
-                self.last_known_server_token, current_token);
+            out.push(Event::Settings(crate::state::SettingsEvent::SessionReset));
         }
         self.last_known_server_token = current_token;
-        if ctx.peer_app_token != 0
-            && self.last_known_peer_app_token != 0
-            && self.last_known_peer_app_token != ctx.peer_app_token
-        {
+        if new_core {
             self.strategy_history.interrupt();
             self.report_charts.interrupt();
             self.orders.interrupt_stop_losses();
             self.strats.clear_runtime();
             self.news.clear_for_new_world();
-            self.settings.test_update = None;
-            self.settings.problems = Default::default();
-            self.settings.telegram = None;
-            self.settings.watchdogs = None;
             self.markets.clear_session_profits_for_new_world();
             self.markets.clear_market_stats();
         }

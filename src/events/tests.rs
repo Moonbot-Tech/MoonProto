@@ -965,7 +965,7 @@ fn hard_session_change_resets_candle_timeframe_revisions() {
     );
     assert!(matches!(
         out.as_slice(),
-        [Event::CandleTimeframeState(CandleTimeframeStateEvent {
+        [Event::Settings(SettingsEvent::SessionReset), Event::CandleTimeframeState(CandleTimeframeStateEvent {
             kind: Some(crate::DeepHistoryKind::Min5),
             revision: 1,
             ..

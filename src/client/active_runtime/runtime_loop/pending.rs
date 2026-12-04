@@ -28,6 +28,7 @@ pub(super) struct RuntimePending {
 }
 
 pub(super) struct PendingServerInfo {
+    pub(super) base_info: Option<crate::commands::engine_api::ServerInfo>,
     pub(super) peer_app_token: u64,
     pub(super) request_uid: u64,
     pub(super) deadline: Instant,
@@ -39,43 +40,60 @@ pub(super) fn poll_server_info(
     pending: &mut RuntimePending,
     dispatcher: &mut crate::events::EventDispatcher,
 ) -> bool {
-    if pending.server_info.as_ref().is_some_and(|request| {
-        request.peer_app_token != client.peer_app_token || Instant::now() >= request.deadline
-    }) {
+    if pending.server_info.as_ref().is_some_and(|request| request.peer_app_token != client.peer_app_token) {
         let request = pending.server_info.take().unwrap();
         client.pending_api.api_pending.remove(request.request_uid);
     }
-    if !client.authorized
-        || client.peer_app_token == 0
-        || client.identity.server_info_peer_app_token == client.peer_app_token
-    {
+    if client.peer_app_token == 0 || client.identity.server_info_peer_app_token == client.peer_app_token {
         return false;
     }
+    dispatcher.invalidate_session_identity();
+    client.set_domain_ready(false);
+    if !client.authorized { return false; }
 
-    if let Some(request) = pending.server_info.as_ref() {
+    let now = Instant::now();
+    let mut base_info = None;
+    if let Some(mut request) = pending.server_info.take() {
         if let Ok(response) = request.rx.try_recv() {
-            if response.success && response.method == crate::commands::engine_api::EngineMethod::BaseCheck {
-                let info = crate::commands::engine_api::parse_base_check_response(&response.data);
-                let same_market = client.server_info().same_market(&info);
-                if !same_market {
-                    pending.previous_market = Some(client.server_info().clone());
+            if response.success {
+                if request.base_info.is_some() && response.method == EngineMethod::AuthCheck {
+                    if let Some(auth) = crate::commands::engine_api::parse_auth_check_response(&response.data) {
+                        client.set_server_info(request.base_info.take().unwrap());
+                        client.set_auth_info(auth);
+                        dispatcher.set_session_identity(client.server_info().clone(), client.auth_info().cloned());
+                        client.set_domain_ready(true);
+                        client.restore_domain_after_reconnect();
+                        return true;
+                    }
+                } else if request.base_info.is_none() && response.method == EngineMethod::BaseCheck {
+                    let info = crate::commands::engine_api::parse_base_check_response(&response.data);
+                    // A partial successful reply must not confirm a version or erase the old market.
+                    if info.has_identity() && info.exchange_code.is_some()
+                        && info.base_currency_code.is_some() && info.server_version.is_some() {
+                        if !client.server_info().same_market(&info) {
+                            pending.previous_market = Some(client.server_info().clone());
+                            client.set_server_info(info);
+                            return true; // Fresh Init will obtain AuthCheck for the replacement market.
+                        }
+                        request.base_info = Some(info);
+                        request.deadline = now; // Continue with AuthCheck in the same existing request loop.
+                    }
                 }
-                client.set_server_info(info);
-                if same_market && !client.subscriptions.domain_ready {
-                    client.set_domain_ready(true);
-                    client.restore_domain_after_reconnect();
-                }
-                dispatcher.set_session_identity(client.server_info().clone(), client.auth_info().cloned());
-                pending.server_info = None;
-                return true;
             }
         }
-        // Failed/closed requests wait until the same deadline before retrying.
-        return false;
+        // Failed, malformed and closed requests retain the normal retry interval.
+        if now < request.deadline {
+            pending.server_info = Some(request);
+            return false;
+        }
+        client.pending_api.api_pending.remove(request.request_uid);
+        base_info = request.base_info;
     }
 
-    let payload = crate::commands::engine_request::base_check(None);
+    let payload = if base_info.is_some() { crate::commands::engine_request::auth_check() }
+        else { crate::commands::engine_request::base_check(None) };
     pending.server_info = Some(PendingServerInfo {
+        base_info,
         peer_app_token: client.peer_app_token,
         request_uid: engine_request_uid(&payload).unwrap(),
         deadline: engine_pending_deadline(),

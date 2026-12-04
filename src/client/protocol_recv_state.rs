@@ -57,8 +57,6 @@ impl ProtocolCore<'_> {
             }
             self.client.clear_outbound_session_data();
             self.client.send_lock.lock().send_queues = Default::default();
-        }
-        if prev_app_token != 0 && prev_app_token != hello.app_token {
             self.client.reconnect.indexes_fetch_in_flight = false;
             self.client.reconnect.tracked_indexes_peer_app_token = 0;
             self.client.fire_lifecycle(LifecycleEvent::ServerRestart);

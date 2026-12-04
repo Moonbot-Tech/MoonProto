@@ -8,51 +8,102 @@ fn fire_test_core_restart() {
     assert!(cfg.allow_mutation, "process restart requires a test core with mutation enabled");
     let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
     let _loss = ErrEmuGuard::set(0);
-    let client = MoonClient::connect(
+    let history = MarketHistoryConfig {
+        futures_trades_capacity: 500_000, spot_trades_capacity: 500_000,
+        liquidation_capacity: 0, mm_orders_capacity: 0, last_price_capacity: 0,
+        mini_candles_capacity: 0, candles_5m_capacity: 0,
+    };
+    let clients: Vec<_> = (0..2).map(|_| MoonClient::connect(
         ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
-            .with_transport_mode(cfg.transport_mode),
+            .with_transport_mode(cfg.transport_mode).with_client_id(rand::random())
+            .with_market_history(MarketHistorySizing::fixed(history)),
         ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
             .with_connect_timeout(cfg.connect_timeout),
-    ).expect("restart: connect");
-    let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
-    let mut ready = false;
-    loop {
-        ready |= client.drain_lifecycle_events().iter().any(|event| matches!(event, LifecycleEvent::Ready));
-        if ready && client.snapshot().is_some_and(|s|
-            s.settings().client_settings.is_some() && s.settings().shared_config.is_some()) { break; }
-        assert!(Instant::now() < deadline, "restart: initial core not ready");
-        std::thread::sleep(PUMP_SLICE);
-    }
-    client.drain_events();
-    let uid = client.settings().request_core_restart().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(240);
-    let (mut connected, mut settings, mut shared_config) = (false, false, false);
-    loop {
-        let reconnected = client.drain_lifecycle_events().iter()
-            .any(|event| matches!(event, LifecycleEvent::Connected { fresh: false }));
-        if reconnected {
-            connected = true;
-            settings = false;
-            shared_config = false;
-            println!("OK: core transport reconnected; waiting for automatic settings recovery");
+    ).expect("restart: connect")).collect();
+    let mut retained = Vec::new();
+    for client in &clients {
+        client.streams().subscribe_trades_for(TradesStreamMode::TradesOnly, [&cfg.market]).unwrap();
+        let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
+        loop {
+            if let Some(snapshot) = client.snapshot() {
+                if snapshot.identity_is_current() && snapshot.settings().client_settings.is_some()
+                    && snapshot.settings().shared_config.is_some() {
+                    let market = snapshot.markets().get(&cfg.market).expect("restart: market");
+                    if let Some(readers) = snapshot.market_history_readers_for(&market) {
+                        if let Some(reader) = readers.futures_trades.or(readers.spot_trades) {
+                            let mut rows = Vec::new();
+                            reader.copy_last(1, &mut rows);
+                            if let Some(row) = rows.first().copied() {
+                                retained.push((market, row, snapshot.auth_info().cloned()));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "restart: initial identity/settings/trades not ready");
+            std::thread::sleep(PUMP_SLICE);
         }
-        for event in client.drain_events() {
-            match event {
-                Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) if request_uid == uid =>
-                    assert!(error.is_empty(), "restart rejected: {error}"),
-                Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected => settings = true,
-                Event::Settings(SettingsEvent::SharedConfigUpdated) if connected => shared_config = true,
-                _ => {}
+        client.drain_lifecycle_events();
+        client.drain_events();
+    }
+    let uid = clients[0].settings().request_core_restart().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut connected = [false; 2];
+    let mut restarted = [false; 2];
+    let mut settings = [false; 2];
+    let mut shared_config = [false; 2];
+    let mut identity = [false; 2];
+    loop {
+        for (i, client) in clients.iter().enumerate() {
+            for event in client.drain_lifecycle_events() {
+                match event {
+                    LifecycleEvent::Connected { fresh: false } => {
+                        connected[i] = true;
+                        settings[i] = false;
+                        shared_config[i] = false;
+                        identity[i] = false;
+                    }
+                    LifecycleEvent::ServerRestart => restarted[i] = true,
+                    LifecycleEvent::MarketChanged { .. } => panic!("ordinary restart changed the market"),
+                    _ => {}
+                }
+            }
+            for event in client.drain_events() {
+                match event {
+                    Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) if request_uid == uid =>
+                        assert!(error.is_empty(), "restart rejected: {error}"),
+                    Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected[i] => settings[i] = true,
+                    Event::Settings(SettingsEvent::SharedConfigUpdated) if connected[i] => shared_config[i] = true,
+                    Event::IdentityUpdated if connected[i] => {
+                        identity[i] |= client.snapshot().is_some_and(|snapshot| snapshot.identity_is_current());
+                    }
+                    _ => {}
+                }
             }
         }
-        if settings && shared_config { break; }
+        if (0..2).all(|i| connected[i] && restarted[i] && settings[i] && shared_config[i] && identity[i]) { break; }
         assert!(Instant::now() < deadline,
-            "restart: automatic recovery timed out; connected={connected}, settings={settings}, shared_config={shared_config}");
+            "restart: recovery timed out; connected={connected:?}, restart={restarted:?}, identity={identity:?}, settings={settings:?}, shared={shared_config:?}");
         std::thread::sleep(PUMP_SLICE);
     }
-    client.disconnect().unwrap();
-    client.wait_finished().unwrap();
-    println!("OK: core reconnected and both settings snapshots recovered without application refresh requests");
+    for (i, client) in clients.iter().enumerate() {
+        let snapshot = client.snapshot().unwrap();
+        assert!(snapshot.identity_is_current());
+        assert!(snapshot.auth_info().is_some(), "fresh AuthCheck payload was not published");
+        println!("OK: restart client {i}: fresh AuthCheck received; account_metadata_changed={}",
+            snapshot.auth_info() != retained[i].2.as_ref());
+        let market = snapshot.markets().get(&cfg.market).unwrap();
+        assert!(market.ptr_eq(&retained[i].0), "same-market restart replaced the market handle");
+        let readers = snapshot.market_history_readers_for(&market).unwrap();
+        let reader = readers.futures_trades.or(readers.spot_trades).unwrap();
+        let mut rows = Vec::new();
+        reader.copy_last(500_000, &mut rows);
+        assert!(rows.contains(&retained[i].1), "pre-restart trade disappeared from the retained ring");
+        println!("OK: restart client {i}: fresh version/account, automatic settings, {} retained trades including pre-restart data", rows.len());
+        client.disconnect().unwrap();
+        client.wait_finished().unwrap();
+    }
 }
 
 pub(super) fn run_settings_snapshot_check(cfg: &FireConfig, keys: ImportedKeys) {

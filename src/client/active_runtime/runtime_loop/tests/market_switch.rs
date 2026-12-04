@@ -75,7 +75,9 @@ fn same_route_reconnect_resumes_but_new_currency_keeps_the_domain_closed() {
             response.data[offset + 4] = currency.to_byte();
         }
         client.pending_api.api_pending.dispatch(response);
-        assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(poll_server_info(&mut client, &mut pending, &mut dispatcher), currency == BaseCurrency::USDC);
+        assert!(!client.is_domain_ready());
+        if currency == BaseCurrency::USDT { finish_identity_auth(&mut client, &mut pending, &mut dispatcher, 202); }
         assert_eq!(pending.previous_market.is_some(), currency == BaseCurrency::USDC);
         assert_eq!(client.is_domain_ready(), currency == BaseCurrency::USDT);
         if currency == BaseCurrency::USDC {

@@ -13,11 +13,13 @@ fn application_identity_follows_core_settings_on_startup_and_recovery() {
         assert!(drain_client_send_items(&client).is_empty());
 
         client.testing_set_domain_ready(true);
-        for session in [1, 2, 2] {
+        for (index, session) in [1, 2, 2].into_iter().enumerate() {
             client.testing_set_server_token(session);
             events.clear();
             dispatch_active_packet_for_test(&mut d, Command::UI, &settings, 2000, &mut events, &client, &mut actions);
-            assert!(matches!(&events[..], [Event::Settings(SettingsEvent::ClientSettingsUpdated)]));
+            assert!(matches!(events.last(), Some(Event::Settings(SettingsEvent::ClientSettingsUpdated))));
+            assert_eq!(events.len(), if index == 1 { 2 } else { 1 });
+            if index == 1 { assert!(matches!(events[0], Event::Settings(SettingsEvent::SessionReset))); }
             apply_active_actions_for_test(&client, &mut actions);
             let (sliced, high, low) = client.take_send_queues_for_test();
             assert!(high.is_empty() && low.is_empty());

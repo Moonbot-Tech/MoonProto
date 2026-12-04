@@ -52,8 +52,9 @@ proves Telegram authentication. Do not treat MoonProto `Ready` as Telegram login
 
 When opening the panel, call `refresh()`. On connection loss, mark the displayed
 state stale, disable account actions and hide QR. Retained snapshots can still
-contain old data. After `LifecycleEvent::Connected { fresh: false }`, request
-state again and use the next `TelegramUpdated`. Never automatically repeat phone,
+contain old data. On `SettingsEvent::SessionReset`, clear the previous snapshot
+and wait for the core's normal push or an explicit panel refresh; use the next
+`TelegramUpdated`. Never automatically repeat phone,
 QR, code, reset or logout actions on reconnect. If an expected change does not
 arrive, refresh first and let the user retry. Authentication actions have no per-action result tickets. Sender settings use the acknowledged operations below.
 

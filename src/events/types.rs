@@ -416,6 +416,9 @@ pub enum ArbEvent {
 /// All typed events emitted by the [`crate::MoonClient`] runtime.
 #[derive(Debug)]
 pub enum Event {
+    /// Server/account identity was invalidated or refreshed. The snapshot is published first.
+    /// Read `identity_is_current()`, `server_info()` and `auth_info()` from the same snapshot.
+    IdentityUpdated,
     /// Resource and latency telemetry reported by the connected MoonBot core.
     KernelHealth(crate::state::KernelHealth),
     /// News JSON, tags catalog, or startup history completion.

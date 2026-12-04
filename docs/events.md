@@ -359,6 +359,15 @@ creating partial UI state without delaying safe startup metadata.
 When the server token changes after reconnect, MoonProto resets per-token
 trades/orderbook sync state before applying new indexed stream packets.
 
+`SettingsEvent::SessionReset` announces invalidation of retained problems,
+Telegram, watchdog, Linux-update and test-update states. Re-read their snapshot
+fields to clear stale UI; a missing state means unknown, not a successful empty
+server reply. Normal pushes and library recovery repopulate those fields.
+
+`Event::IdentityUpdated` reports invalidation or confirmation of the core's
+version/account pair. Read `snapshot.identity_is_current()`, `server_info()` and
+`auth_info()` together. See [restart identity recovery](lifecycle.md#fresh-version-and-account-after-restart).
+
 `SettingsEvent::TestUpdateChanged` reports a change to
 `snapshot.settings().test_update`: checking status, the latest test build for
 the core's platform, or a check error. The same state is available on initial

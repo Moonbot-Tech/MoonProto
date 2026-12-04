@@ -188,7 +188,7 @@ fn problems_reset_on_hard_session_or_kernel_restart_not_soft_rebind() {
     let mut d = EventDispatcher::new();
     let mut events = Vec::new();
     let mut actions = Vec::new();
-    for (server, app, empty) in [(10, 20, false), (11, 20, true), (11, 21, true)] {
+    for (server, app, empty) in [(10, 20, false), (11, 20, true), (11, 21, true), (12, 22, true)] {
         d.dispatch_into_active_actions(
             Command::UI,
             &snapshot(&[(22, 1)]),
@@ -199,6 +199,7 @@ fn problems_reset_on_hard_session_or_kernel_restart_not_soft_rebind() {
         );
         ctx.server_token = server;
         ctx.peer_app_token = app;
+        events.clear();
         d.dispatch_into_active_actions(
             Command::UI,
             &header(34),
@@ -209,5 +210,7 @@ fn problems_reset_on_hard_session_or_kernel_restart_not_soft_rebind() {
         );
         assert_eq!(d.settings.problems.items().is_empty(), empty);
         assert_eq!(d.settings.problems.snapshot_received(), !empty);
+        assert_eq!(events.iter().filter(|event| matches!(event, Event::Settings(SettingsEvent::SessionReset))).count(),
+            usize::from(empty), "one notification per invalidated session, including simultaneous token changes");
     }
 }

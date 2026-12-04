@@ -534,8 +534,9 @@ wait for reconnection and fresh settings events. Active Lib automatically recove
 both the current settings and the full portable config for the new session.
 Authorization can precede core initialization; the library retries missing reads
 until valid snapshots arrive, then stops. Do not call `refresh()` to drive recovery.
-Show the core as working once fresh state arrives. `ServerRestart` is optional:
-a full reconnect can discard the old process token before seeing the new one.
+Show the core as working once fresh state arrives. `ServerRestart` reports a
+detected process change, including full reconnections; wait for `IdentityUpdated`
+with `snapshot.identity_is_current()` before using the returned version/account.
 `Ready` is the first initialization event and does not repeat on every
 reconnection. Do not automatically resend the request after a timeout or connection
 loss. Normal shutdown can take minutes when external services are unreachable;

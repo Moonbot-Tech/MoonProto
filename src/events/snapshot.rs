@@ -134,6 +134,13 @@ impl MoonStateSnapshot {
         self.auth_info.as_deref()
     }
 
+    /// Both server version and account metadata have been read from the current core process.
+    /// False while that pair is being refreshed. Transport `Connected` alone does not confirm it.
+    /// This describes identity metadata, not the freshness of every balance or market row.
+    pub fn identity_is_current(&self) -> bool {
+        self.auth_info.is_some()
+    }
+
     /// Read-only balance state.
     pub fn balances(&self) -> &BalancesState {
         &self.balances

@@ -481,6 +481,9 @@ fn first_fine_before_init_does_not_send_engine_api_or_restore_subscriptions() {
 fn primary_hello_checks_the_retained_identity_before_reusing_application_queues() {
     for next_app_token in [0x1000, 0x2000] {
         let mut client = dummy_client();
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = events.clone();
+        client.on_lifecycle(Box::new(move |event| sink.lock().unwrap().push(event)));
         client.peer_app_token = 0x1000;
         client.set_server_info(Default::default());
         client.set_domain_ready(true);
@@ -491,6 +494,8 @@ fn primary_hello_checks_the_retained_identity_before_reusing_application_queues(
         let who = encrypted_hello(&client, Command::WhoAreYou, 0x2222, next_app_token);
         assert!(apply_reader_handshake_payload(&mut client, Command::WhoAreYou, &who));
         let same_process = next_app_token == 0x1000;
+        assert_eq!(events.lock().unwrap().iter().filter(|event| matches!(event, LifecycleEvent::ServerRestart)).count(),
+            usize::from(!same_process));
         assert_eq!(client.is_domain_ready(), same_process);
         assert_eq!(drain_send_items(&client).iter().any(|item| item.cmd == Command::Order.to_byte()), same_process);
         if !same_process {
@@ -498,6 +503,7 @@ fn primary_hello_checks_the_retained_identity_before_reusing_application_queues(
             assert!(apply_reader_handshake_payload(&mut client, Command::WhoAreYou, &who));
             assert!(api_methods(&drain_send_items(&client)).contains(&EngineMethod::BaseCheck.to_byte()),
                 "a duplicate Hello must not clear the new process's requests");
+            assert_eq!(events.lock().unwrap().iter().filter(|event| matches!(event, LifecycleEvent::ServerRestart)).count(), 1);
         }
     }
 }
