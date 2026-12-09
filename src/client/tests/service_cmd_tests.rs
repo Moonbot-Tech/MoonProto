@@ -215,25 +215,35 @@ fn ping_health_distinguishes_missing_ping_from_zero_rtt() {
         let payload = service_ping_payload(rtt, 1200, 0, 0, 255);
         assert!(client.apply_ping_and_build_response(&payload, 45_000.0, 45_000.0, 0, 0).is_some());
         assert_eq!(client.kernel_health().core_round_trip_ms, Some(rtt as u32));
+        assert_eq!(client.kernel_health().disk_busy_percent, None);
         assert_eq!(client.ping_count(), index as u32 + 1);
     }
 }
 
 #[test]
-fn ping_extreme_memory_mode_reaches_snapshot_and_resets_on_hard_session() {
+fn ping_optional_health_reaches_snapshot_and_resets_on_hard_session() {
     let mut client = Client::new(dummy_cfg_for_server("127.0.0.1:3000".parse().unwrap()));
     let other = Client::new(dummy_cfg_for_server("127.0.0.1:3001".parse().unwrap()));
     let mut dispatcher = EventDispatcher::new();
     client.server_token = 1;
     assert_eq!(client.kernel_health().extreme_memory_mode, None);
-    for flags in [2, 3, 1, 0, 2] {
+    assert_eq!(client.kernel_health().disk_busy_percent, None);
+    for (flags, disk) in [
+        (2, None), (3, None), (1, None), (0, None),
+        (6, Some(0)), (7, Some(100)), (4, Some(101)), (4, Some(255)),
+        (4, Some(37)), (0, None), (6, Some(37)),
+    ] {
         let mut payload = service_ping_payload(0, 1200, 0, 0, 255);
         payload[56] = flags;
         if flags & control::PING_FLAG_MEMORY_INFO != 0 {
             payload.extend_from_slice(&[42, 0, 43, 0, 4]);
         }
+        if let Some(value) = disk { payload.push(value); }
+        let previous = dispatcher.snapshot().kernel_health();
         let response = client.apply_ping_and_build_response(&payload, 45_000.0, 45_000.0, 0, 0).unwrap();
         assert_eq!(response[56] & control::PING_FLAG_EXTREME_MEMORY_MODE, 0);
+        assert_eq!(response[56] & control::PING_FLAG_DISK_BUSY, 0);
+        assert_ne!(response[56] & control::PING_FLAG_WANT_DISK_BUSY, 0);
         let mut out = Vec::new();
         dispatcher.dispatch_into_active_actions(
             Command::Ping, &payload, 0, &mut out,
@@ -241,23 +251,28 @@ fn ping_extreme_memory_mode_reaches_snapshot_and_resets_on_hard_session() {
         );
         let expected = Some(flags & control::PING_FLAG_EXTREME_MEMORY_MODE != 0);
         assert_eq!(dispatcher.snapshot().kernel_health().extreme_memory_mode, expected);
+        assert_eq!(dispatcher.snapshot().kernel_health().disk_busy_percent, disk.filter(|value| *value <= 100));
         assert_eq!(other.kernel_health().extreme_memory_mode, None);
-        if flags == 1 {
+        assert_eq!(other.kernel_health().disk_busy_percent, None);
+        if client.kernel_health() != previous {
             assert!(out.iter().any(|event| matches!(event,
-                Event::KernelHealth(health) if health.extreme_memory_mode == Some(false))));
+                Event::KernelHealth(health) if *health == client.kernel_health())));
         }
     }
     let retained = dispatcher.snapshot();
     client.need_connect = true;
     ProtocolCore { client: &mut client }.check_hello_send(100);
     assert_eq!(client.kernel_health().extreme_memory_mode, None);
+    assert_eq!(client.kernel_health().disk_busy_percent, None);
     let mut out = Vec::new();
     dispatcher.dispatch_into_active_actions(
         Command::WhoAreYou, &[], 100, &mut out,
         &crate::events::ActiveDispatchContext::from_client(&client), &mut Vec::new(),
     );
     assert_eq!(dispatcher.snapshot().kernel_health().extreme_memory_mode, None);
+    assert_eq!(dispatcher.snapshot().kernel_health().disk_busy_percent, None);
     assert_eq!(retained.kernel_health().extreme_memory_mode, Some(true));
+    assert_eq!(retained.kernel_health().disk_busy_percent, Some(37));
     assert!(out.iter().any(|event| matches!(event,
         Event::KernelHealth(health) if health.extreme_memory_mode.is_none())));
 }
@@ -870,7 +885,9 @@ fn reader_handles_ping_response_without_main_loop_tick() {
     client.transport.socket = Some(client_sock);
     client.start_inline_reader_session();
 
-    let ping = service_ping_payload(123, 8_224, 456, 7, 128);
+    let mut ping = service_ping_payload(123, 8_224, 456, 7, 128);
+    ping[56] = control::PING_FLAG_DISK_BUSY;
+    ping.push(37);
     let packet = pack_server_packet(&client.cfg.mac_key, Command::Ping, &ping);
     server_sock.send_to(&packet, client_addr).unwrap();
 
@@ -882,7 +899,10 @@ fn reader_handles_ping_response_without_main_loop_tick() {
         control::PING_SIZE + control::PING_MEMORY_INFO_SIZE,
         "the first Ping response carries the periodic memory/core profile"
     );
-    assert_eq!(response[56], control::PING_FLAG_MEMORY_INFO);
+    assert_eq!(
+        response[56],
+        control::PING_FLAG_MEMORY_INFO | control::PING_FLAG_WANT_DISK_BUSY,
+    );
     assert_ne!(response[61], 0, "logical CPU count must be reported");
     assert_eq!(
         u64::from_le_bytes(response[25..33].try_into().unwrap()),
@@ -921,6 +941,7 @@ fn reader_handles_ping_response_without_main_loop_tick() {
             extreme_memory_mode: Some(false),
             process_cpu_percent: 0,
             system_cpu_percent: 0,
+            disk_busy_percent: Some(37),
             used_memory_mb: None,
             free_physical_memory_mb: None,
             logical_cpu_count: None,

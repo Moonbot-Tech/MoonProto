@@ -292,6 +292,30 @@ fn ping_ack_does_not_drop_pending_h_until_writer_copy_apply() {
 }
 
 #[test]
+fn ping_disk_sample_preserves_the_acknowledged_message_number() {
+    for flags in [control::PING_FLAG_DISK_BUSY, control::PING_FLAG_DISK_BUSY | control::PING_FLAG_MEMORY_INFO] {
+        let mut client = Client::new(dummy_cfg());
+        client.pending_h.extend([pending_h_item(42), pending_h_item(43)]);
+        let mut payload = ping_payload_with_ack(40, &[1 << 2]);
+        let ack = payload.split_off(control::PING_SIZE);
+        payload[56] = flags;
+        if flags & control::PING_FLAG_MEMORY_INFO != 0 {
+            payload.extend_from_slice(&[42, 0, 43, 0, 4]);
+        }
+        payload.push(37);
+        payload.extend_from_slice(&ack);
+
+        process_ping_reader_msg(&mut client, &payload, 0.0, 0.0);
+        assert_eq!(client.kernel_health().disk_busy_percent, Some(37));
+        let mut core = ProtocolCore { client: &mut client };
+        core.copy_recvd_data();
+        core.apply_regular_hl_ack();
+        assert_eq!(client.pending_h.len(), 1);
+        assert_eq!(client.pending_h[0].msg_num, 43, "only message 42 was acknowledged");
+    }
+}
+
+#[test]
 fn ping_ack_reader_core_is_not_reapplied_by_main_ping_branch() {
     let mut client = Client::new(dummy_cfg());
     let payload = ping_payload_with_ack(40, &[1 << 2]);
