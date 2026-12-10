@@ -227,6 +227,11 @@ every ten seconds and reports the latest sample in Ping. `Some(0)` is an idle di
 `None` means the core has no sample or doesn't report the metric. Read it through
 `snapshot.kernel_health().disk_busy_percent` or `Event::KernelHealth`.
 
+Starting with MoonBot **7.74 F3**, `disk_used_percent` reports the space used on the Linux root filesystem (`/`),
+as shown by `Use%` in `df /`. The core refreshes it about every ten seconds.
+It is available through the same snapshot and event as `disk_busy_percent` and
+is `None` when the core doesn't report it. `Some(0)` means 0% used.
+
 `extreme_memory_mode` reports whether the core runs with extreme RAM savings.
 It is `None` until the first Ping of a new session, then `Some(true)` or
 `Some(false)`, refreshed on every Ping and included in `Event::KernelHealth`.

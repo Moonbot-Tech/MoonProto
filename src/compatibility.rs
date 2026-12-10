@@ -20,8 +20,9 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.74 F2",
-        comment: "7.74 F2 adds Linux disk-busy telemetry through snapshot().kernel_health().disk_busy_percent. \
+        minimum_core_version: "7.74 F3",
+        comment: "7.74 F3 adds Linux root filesystem space usage through snapshot().kernel_health().disk_used_percent. \
+                  7.74 F2 adds Linux disk-busy telemetry through snapshot().kernel_health().disk_busy_percent. \
                   It measures activity of all processes on the core's data device; None means no sample and Some(0) means an idle device. \
                   7.73 N12 reports the IDs of actually running strategies through snapshot().strats().active_strategy_ids(), independently of checkbox selection. \
                   N12 also adds reports().request_chart() for selected typed sections of a saved trade chart. \

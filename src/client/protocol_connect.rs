@@ -23,6 +23,7 @@ impl ProtocolCore<'_> {
         self.client.soft_reconnect = false;
         self.client.kernel_health.extreme_memory_mode = None;
         self.client.kernel_health.disk_busy_percent = None;
+        self.client.kernel_health.disk_used_percent = None;
         self.client.full_reset();
         self.client.clear_outbound_session_data();
         self.client.server_token = 0;

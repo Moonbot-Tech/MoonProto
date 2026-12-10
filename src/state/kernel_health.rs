@@ -17,6 +17,9 @@ pub struct KernelHealth {
     /// of the last sampling interval. Includes all processes using that device.
     /// `None` when the connected core has no measurement or doesn't support it.
     pub disk_busy_percent: Option<u8>,
+    /// Used space on the Linux root filesystem (`/`), matching `Use%` in `df /`.
+    /// `None` when the core doesn't report the metric.
+    pub disk_used_percent: Option<u8>,
     /// MoonBot process memory in decimal megabytes.
     pub used_memory_mb: Option<u16>,
     /// Available physical memory on the machine in decimal megabytes.
