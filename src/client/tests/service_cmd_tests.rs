@@ -230,29 +230,20 @@ fn ping_optional_health_reaches_snapshot_and_resets_on_hard_session() {
     assert_eq!(client.kernel_health().extreme_memory_mode, None);
     assert_eq!(client.kernel_health().disk_busy_percent, None);
     assert_eq!(client.kernel_health().disk_used_percent, None);
-    for (flags, busy, used) in [
-        (2, None, None), (3, None, None), (1, None, None), (0, None, None),
-        (6, Some(0), None), (7, Some(100), None), (4, Some(101), None), (4, Some(255), None),
-        (4, Some(37), None), (0, None, None),
-        (16, None, Some(0)), (17, None, Some(100)), (16, None, Some(101)), (16, None, Some(255)),
-        (20, Some(37), Some(95)), (16, None, Some(95)), (4, Some(37), None),
-        (20, Some(255), Some(95)), (20, Some(37), Some(255)), (0, None, None),
-        (22, Some(37), Some(95)),
+    for (flags, disk) in [
+        (2, None), (3, None), (1, None), (0, None),
+        (8, Some([0, 100])), (9, Some([100, 0])), (8, Some([255, 95])), (8, Some([37, 255])),
+        (0, None), (8, Some([101, 101])), (10, Some([37, 95])), (2, None),
     ] {
         let mut payload = service_ping_payload(0, 1200, 0, 0, 255);
         payload[56] = flags;
         if flags & control::PING_FLAG_MEMORY_INFO != 0 {
             payload.extend_from_slice(&[42, 0, 43, 0, 4]);
         }
-        if let Some(value) = busy { payload.push(value); }
-        if let Some(value) = used { payload.push(value); }
+        if let Some(sample) = disk { payload.extend_from_slice(&sample); }
         let previous = dispatcher.snapshot().kernel_health();
         let response = client.apply_ping_and_build_response(&payload, 45_000.0, 45_000.0, 0, 0).unwrap();
-        assert_eq!(response[56] & control::PING_FLAG_EXTREME_MEMORY_MODE, 0);
-        assert_eq!(response[56] & control::PING_FLAG_DISK_BUSY, 0);
-        assert_eq!(response[56] & control::PING_FLAG_DISK_USED, 0);
-        assert_ne!(response[56] & control::PING_FLAG_WANT_DISK_BUSY, 0);
-        assert_ne!(response[56] & control::PING_FLAG_WANT_DISK_USED, 0);
+        assert_eq!(response[56] & !control::PING_FLAG_MEMORY_INFO, 0);
         let mut out = Vec::new();
         dispatcher.dispatch_into_active_actions(
             Command::Ping, &payload, 0, &mut out,
@@ -260,8 +251,9 @@ fn ping_optional_health_reaches_snapshot_and_resets_on_hard_session() {
         );
         let expected = Some(flags & control::PING_FLAG_EXTREME_MEMORY_MODE != 0);
         assert_eq!(dispatcher.snapshot().kernel_health().extreme_memory_mode, expected);
-        assert_eq!(dispatcher.snapshot().kernel_health().disk_busy_percent, busy.filter(|value| *value <= 100));
-        assert_eq!(dispatcher.snapshot().kernel_health().disk_used_percent, used.filter(|value| *value <= 100));
+        let health = dispatcher.snapshot().kernel_health();
+        assert_eq!(health.disk_busy_percent, disk.map(|sample| sample[0]).or(previous.disk_busy_percent).filter(|value| *value <= 100));
+        assert_eq!(health.disk_used_percent, disk.map(|sample| sample[1]).or(previous.disk_used_percent).filter(|value| *value <= 100));
         assert_eq!(other.kernel_health().extreme_memory_mode, None);
         assert_eq!(other.kernel_health().disk_busy_percent, None);
         assert_eq!(other.kernel_health().disk_used_percent, None);
@@ -900,7 +892,7 @@ fn reader_handles_ping_response_without_main_loop_tick() {
     client.start_inline_reader_session();
 
     let mut ping = service_ping_payload(123, 8_224, 456, 7, 128);
-    ping[56] = control::PING_FLAG_DISK_BUSY | control::PING_FLAG_DISK_USED;
+    ping[56] = control::PING_FLAG_DISK;
     ping.extend_from_slice(&[37, 95]);
     let packet = pack_server_packet(&client.cfg.mac_key, Command::Ping, &ping);
     server_sock.send_to(&packet, client_addr).unwrap();
@@ -913,10 +905,7 @@ fn reader_handles_ping_response_without_main_loop_tick() {
         control::PING_SIZE + control::PING_MEMORY_INFO_SIZE,
         "the first Ping response carries the periodic memory/core profile"
     );
-    assert_eq!(
-        response[56],
-        control::PING_FLAG_MEMORY_INFO | control::PING_FLAG_WANT_DISK_BUSY | control::PING_FLAG_WANT_DISK_USED,
-    );
+    assert_eq!(response[56], control::PING_FLAG_MEMORY_INFO);
     assert_ne!(response[61], 0, "logical CPU count must be reported");
     assert_eq!(
         u64::from_le_bytes(response[25..33].try_into().unwrap()),

@@ -13,10 +13,7 @@ pub(crate) const PING_MEMORY_INFO_SIZE: usize = std::mem::size_of::<WirePingMemo
 const _: [(); 5] = [(); PING_MEMORY_INFO_SIZE];
 pub(crate) const PING_FLAG_MEMORY_INFO: u8 = 1;
 pub(crate) const PING_FLAG_EXTREME_MEMORY_MODE: u8 = 2;
-pub(crate) const PING_FLAG_DISK_BUSY: u8 = 4;
-pub(crate) const PING_FLAG_WANT_DISK_BUSY: u8 = 8;
-pub(crate) const PING_FLAG_DISK_USED: u8 = 16;
-pub(crate) const PING_FLAG_WANT_DISK_USED: u8 = 32;
+pub(crate) const PING_FLAG_DISK: u8 = 8;
 pub(crate) const SIZE_TEST_SIZE: usize = std::mem::size_of::<WireSizeTestData>();
 const _: [(); 6] = [(); SIZE_TEST_SIZE];
 pub(crate) const PROBE_MTU_SIZE: usize = std::mem::size_of::<WireProbeMtu>();
@@ -78,8 +75,7 @@ pub(crate) struct PingFrame {
     pub moment_cpu_percent: u8,
     pub total_cpu_percent: u8,
     pub extreme_memory_mode: bool,
-    pub disk_busy_percent: Option<u8>,
-    pub disk_used_percent: Option<u8>,
+    pub disk: Option<[u8; 2]>,
     pub memory: Option<PingMemoryInfo>,
     pub ack_words_offset: usize,
 }
@@ -110,16 +106,12 @@ impl PingFrame {
         } else {
             None
         };
-        let mut read_disk_percent = |flag| {
-            if wire.flags & flag == 0 {
-                return Some(None);
-            }
-            let value = *data.get(ack_words_offset)?;
-            ack_words_offset += 1;
-            Some((value <= 100).then_some(value))
+        let disk = if wire.flags & PING_FLAG_DISK != 0 {
+            let after_acks = data[ack_words_offset..].chunks_exact(8).remainder();
+            Some(after_acks.try_into().ok()?)
+        } else {
+            None
         };
-        let disk_busy_percent = read_disk_percent(PING_FLAG_DISK_BUSY)?;
-        let disk_used_percent = read_disk_percent(PING_FLAG_DISK_USED)?;
         Some(Self {
             time: wire.time.get(),
             initial_time: wire.initial_time.get(),
@@ -132,8 +124,7 @@ impl PingFrame {
             moment_cpu_percent: wire.moment_cpu,
             total_cpu_percent: wire.total_cpu,
             extreme_memory_mode: wire.flags & PING_FLAG_EXTREME_MEMORY_MODE != 0,
-            disk_busy_percent,
-            disk_used_percent,
+            disk,
             memory,
             ack_words_offset,
         })
@@ -152,10 +143,7 @@ impl PingFrame {
         ack_session: u32,
         telemetry: PingTelemetry,
     ) -> Vec<u8> {
-        let mut flags = PING_FLAG_WANT_DISK_BUSY | PING_FLAG_WANT_DISK_USED;
-        if telemetry.memory.is_some() {
-            flags |= PING_FLAG_MEMORY_INFO;
-        }
+        let flags = if telemetry.memory.is_some() { PING_FLAG_MEMORY_INFO } else { 0 };
         let wire = WirePing {
             time: LeF64::new(corrected_now_dt),
             initial_time: LeF64::new(self.initial_time),
@@ -346,42 +334,32 @@ mod tests {
             cores: 24,
         };
         let ack_word = 0x8877_6655_4433_2211u64;
-        for flags in (0..=7).flat_map(|flags| [flags, flags | PING_FLAG_DISK_USED]) {
+        for flags in (0..=3).flat_map(|flags| [flags, flags | PING_FLAG_DISK]) {
             wire.flags = flags;
             let mut payload = wire.as_bytes().to_vec();
             let has_memory = flags & PING_FLAG_MEMORY_INFO != 0;
             if has_memory {
                 payload.extend_from_slice(memory.as_bytes());
             }
-            let disk_busy = if flags & PING_FLAG_DISK_BUSY != 0 {
-                payload.push(37);
-                Some(37)
-            } else {
-                None
-            };
-            let disk_used = if flags & PING_FLAG_DISK_USED != 0 {
-                payload.push(95);
-                Some(95)
-            } else {
-                None
-            };
             let ack_offset = payload.len();
-            if disk_busy.is_some() || disk_used.is_some() {
-                assert!(PingFrame::read(&payload[..ack_offset - 1]).is_none(), "missing disk byte");
-            }
             payload.extend_from_slice(&ack_word.to_le_bytes());
-
+            let has_disk = flags & PING_FLAG_DISK != 0;
+            if has_disk {
+                assert!(PingFrame::read(&payload).is_none());
+                payload.push(37);
+                assert!(PingFrame::read(&payload).is_none());
+                payload.push(95);
+            }
             let ping = PingFrame::read(&payload).expect("valid v4 Ping");
             assert_eq!(ping.extreme_memory_mode, flags & PING_FLAG_EXTREME_MEMORY_MODE != 0);
             assert_eq!(ping.ack_words_offset, ack_offset);
-            assert_eq!(ping.disk_busy_percent, disk_busy);
-            assert_eq!(ping.disk_used_percent, disk_used);
+            assert_eq!(ping.disk, has_disk.then_some([37, 95]));
             assert_eq!(ping.memory, has_memory.then_some(PingMemoryInfo {
                 used_memory_mb: 1234,
                 free_physical_memory_mb: 5678,
                 cores: 24,
             }));
-            assert_eq!(&payload[ping.ack_words_offset..], &ack_word.to_le_bytes());
+            assert_eq!(&payload[ping.ack_words_offset..][..8], &ack_word.to_le_bytes());
         }
     }
 
@@ -424,12 +402,8 @@ mod tests {
         assert_eq!(response.len(), PING_SIZE + PING_MEMORY_INFO_SIZE);
         let echoed = PingFrame::read(&response).unwrap();
         assert!(!echoed.extreme_memory_mode, "the client's echo must not claim the core's mode");
-        assert_eq!(echoed.disk_busy_percent, None);
-        assert_eq!(echoed.disk_used_percent, None);
-        assert_eq!(
-            response[56],
-            PING_FLAG_MEMORY_INFO | PING_FLAG_WANT_DISK_BUSY | PING_FLAG_WANT_DISK_USED,
-        );
+        assert_eq!(echoed.disk, None);
+        assert_eq!(response[56], PING_FLAG_MEMORY_INFO);
         assert_eq!(echoed.moment_cpu_percent, 17);
         assert_eq!(echoed.total_cpu_percent, 23);
         assert_eq!(echoed.memory.unwrap().cores, 16);

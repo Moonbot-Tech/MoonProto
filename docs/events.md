@@ -220,17 +220,13 @@ form a lower-rate profile; their `Option` fields are `None` until that profile
 first arrives and then keep the last reported values in
 `snapshot.kernel_health()`.
 
-`disk_busy_percent` is available on Linux cores starting with MoonBot **7.74 F2**.
-It is the share of the sampling interval the block device holding the core's data
-spent on I/O, including all processes using that device. The core samples it about
-every ten seconds and reports the latest sample in Ping. `Some(0)` is an idle disk.
-`None` means the core has no sample or doesn't report the metric. Read it through
-`snapshot.kernel_health().disk_busy_percent` or `Event::KernelHealth`.
-
-Starting with MoonBot **7.74 F3**, `disk_used_percent` reports the space used on the Linux root filesystem (`/`),
-as shown by `Use%` in `df /`. The core refreshes it about every ten seconds.
-It is available through the same snapshot and event as `disk_busy_percent` and
-is `None` when the core doesn't report it. `Some(0)` means 0% used.
+Linux cores starting with MoonBot **7.74 F4** send one disk sample about every ten seconds.
+`disk_busy_percent` measures I/O activity on the core's data device across all processes.
+`disk_used_percent` measures space used on the root filesystem, matching `df /`.
+Both readings are available through `snapshot.kernel_health()` and `Event::KernelHealth`.
+A Ping without a sample preserves the last readings. An unavailable measurement clears
+that reading. A new session clears both. `Some(0)` is a valid zero; `None` means
+there is no measurement.
 
 `extreme_memory_mode` reports whether the core runs with extreme RAM savings.
 It is `None` until the first Ping of a new session, then `Some(true)` or

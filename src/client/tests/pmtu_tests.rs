@@ -293,14 +293,7 @@ fn ping_ack_does_not_drop_pending_h_until_writer_copy_apply() {
 
 #[test]
 fn ping_disk_sample_preserves_the_acknowledged_message_number() {
-    for flags in [
-        control::PING_FLAG_DISK_BUSY,
-        control::PING_FLAG_DISK_BUSY | control::PING_FLAG_MEMORY_INFO,
-        control::PING_FLAG_DISK_USED,
-        control::PING_FLAG_DISK_USED | control::PING_FLAG_MEMORY_INFO,
-        control::PING_FLAG_DISK_BUSY | control::PING_FLAG_DISK_USED,
-        control::PING_FLAG_DISK_BUSY | control::PING_FLAG_DISK_USED | control::PING_FLAG_MEMORY_INFO,
-    ] {
+    for flags in [control::PING_FLAG_DISK, control::PING_FLAG_DISK | control::PING_FLAG_MEMORY_INFO] {
         let mut client = Client::new(dummy_cfg());
         client.pending_h.extend([pending_h_item(42), pending_h_item(43)]);
         let mut payload = ping_payload_with_ack(40, &[1 << 2]);
@@ -309,19 +302,17 @@ fn ping_disk_sample_preserves_the_acknowledged_message_number() {
         if flags & control::PING_FLAG_MEMORY_INFO != 0 {
             payload.extend_from_slice(&[42, 0, 43, 0, 4]);
         }
-        let has_busy = flags & control::PING_FLAG_DISK_BUSY != 0;
-        let has_used = flags & control::PING_FLAG_DISK_USED != 0;
-        if has_busy {
-            payload.push(37);
-        }
-        if has_used {
-            payload.push(95);
-        }
         payload.extend_from_slice(&ack);
-
+        payload.extend_from_slice(&[37, 95]);
         process_ping_reader_msg(&mut client, &payload, 0.0, 0.0);
-        assert_eq!(client.kernel_health().disk_busy_percent, has_busy.then_some(37));
-        assert_eq!(client.kernel_health().disk_used_percent, has_used.then_some(95));
+        assert_eq!(client.kernel_health().disk_busy_percent, Some(37));
+        assert_eq!(client.kernel_health().disk_used_percent, Some(95));
+
+        // A later sample without ACK words must preserve the bitmap pending application.
+        let mut sample_only = payload[..control::PING_SIZE].to_vec();
+        sample_only[56] = control::PING_FLAG_DISK;
+        sample_only.extend_from_slice(&[0, 100]);
+        process_ping_reader_msg(&mut client, &sample_only, 0.0, 0.0);
         let mut core = ProtocolCore { client: &mut client };
         core.copy_recvd_data();
         core.apply_regular_hl_ack();

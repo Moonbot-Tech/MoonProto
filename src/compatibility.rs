@@ -20,10 +20,9 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.74 F3",
-        comment: "7.74 F3 adds Linux root filesystem space usage through snapshot().kernel_health().disk_used_percent. \
-                  7.74 F2 adds Linux disk-busy telemetry through snapshot().kernel_health().disk_busy_percent. \
-                  It measures activity of all processes on the core's data device; None means no sample and Some(0) means an idle device. \
+        minimum_core_version: "7.74 F4",
+        comment: "7.74 F4 reports Linux disk activity and root filesystem usage through snapshot().kernel_health(). \
+                  Both readings retain the latest sample between reports; None means no measurement and Some(0) is a valid zero. \
                   7.73 N12 reports the IDs of actually running strategies through snapshot().strats().active_strategy_ids(), independently of checkbox selection. \
                   N12 also adds reports().request_chart() for selected typed sections of a saved trade chart. \
                   7.73 N11 adds strategies().request_history() for saved core-side strategy edits, including edits made while clients were offline. \

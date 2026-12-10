@@ -336,7 +336,7 @@ impl SendLockState {
         // DataReadInt(MPC_Ping): parse server's ACK bitmap into TmpSlider only.
         // Delphi drops PendingH later in writer CheckSeningData via
         // CopyRecvdData -> ApplyRegularHLAck.
-        if payload.len() > ack_words_offset && ack_words_offset >= control::PING_SIZE {
+        if ack_words_offset >= control::PING_SIZE && payload.len() >= ack_words_offset + 8 {
             let srv_ack_start = u64::from_le_bytes(payload[42..50].try_into().unwrap());
             let ack_data_len = payload.len() - ack_words_offset;
             let r_count = (ack_data_len / 8).min(64);
