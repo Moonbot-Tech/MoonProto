@@ -63,6 +63,7 @@ pub struct MarketsPricesResponse {
     pub prices: Vec<MarketPriceUpdate>,
     pub send_corr_markets: bool,
     pub corr_prices: Vec<CorrMarketPriceUpdate>,
+    // 56-byte suffix reserved.
 }
 
 #[cfg(test)]

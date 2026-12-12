@@ -129,6 +129,7 @@ impl EngineMethod {
     /// Add markets from checked strategy whitelists to a running Compact core.
     pub const ExpandCompactMarkets: Self = Self(41);
     pub const SetSpotCurrency: Self = Self(42);
+    const Reserved43: Self = Self(43);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -142,7 +143,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 <= Self::SetSpotCurrency.0
+        self.0 < Self::Reserved43.0
     }
 
     pub const fn name(self) -> &'static str {

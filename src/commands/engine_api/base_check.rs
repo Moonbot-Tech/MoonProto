@@ -125,7 +125,7 @@ pub struct ServerInfo {
     pub exchange_type_mask: Option<ExchangeTypeMask>,
     /// HIP-3 DEX name for Hyperliquid futures. Other exchanges usually send an
     /// empty string.
-    pub dex_name: Option<String>,
+    pub dex_name: Option<String>, // FBinance prefix reserved.
     /// Base currency name such as "USDT", "USD", or "BTC".
     pub base_currency_name: Option<String>,
     /// MoonBot base-currency ordinal.

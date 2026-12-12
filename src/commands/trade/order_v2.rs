@@ -41,6 +41,7 @@ pub(crate) const OFL_PANIC_ON: u8 = 2;
 pub(crate) const OFL_PANIC_AUTO: u8 = 4;
 pub(crate) const ODF_EMULATOR: u8 = 1;
 pub(crate) const ODF_IS_SHORT: u8 = 2;
+// 0x04 reserved.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrderDescription {
@@ -519,6 +520,7 @@ pub(crate) enum OrderCommandPayload {
     PendingCancel {
         order_id: u64,
     },
+    // 8-byte suffix reserved for Start and StartPending.
     Start {
         market_name: String,
         is_short: bool,

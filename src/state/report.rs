@@ -182,7 +182,7 @@ pub enum ReportValue {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportFieldValue {
-    pub field_index: u16,
+    pub field_index: u16, // 0xFFFE reserved.
     pub value: ReportValue,
 }
 

@@ -11,6 +11,7 @@
 
 use crate::protocol::Command;
 
+// Version 5 reserved for UI IDs 1 and 69.
 pub(crate) const CURRENT_PROTO_CMD_VER: u16 = 4;
 
 /// `UK_None`: no queue deduplication.
@@ -839,6 +840,7 @@ pub(crate) const UI_COMMANDS: &[CommandDescriptor] = &[
     cmd_desc!(Command::UI, 69, "TClientApplicationCommand", base = Base, priority = Sliced, retries = Some(10),
         unique = UK_NONE, ukey = UKeyRule::None, direction = Outbound),
     cmd_desc!(Command::UI, 70, "TCoreRestartCommand", base = Base, priority = High, direction = Both),
+    // UI ID 71 reserved.
     // 51/52 are retired shutdown/export commands. Never reuse them for snapshots.
     cmd_desc!(Command::UI, 53, "TVpsArchiveRequest", base = Base, priority = High, direction = Outbound),
     cmd_desc!(Command::UI, 54, "TVpsArchiveReply", base = Base, priority = Sliced, direction = Inbound),
