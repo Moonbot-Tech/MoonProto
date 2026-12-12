@@ -208,6 +208,45 @@ fn fire_test_settings_snapshot() {
 }
 
 #[test]
+#[ignore = "live Linux core with disk telemetry required; read-only"]
+fn fire_test_linux_disk() {
+    let _guard = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let _loss = ErrEmuGuard::set(0);
+    let client = MoonClient::connect_blocking(
+        ClientConfig::new(&cfg.host, cfg.port, keys.master_key, keys.mac_key)
+            .with_application(TEST_APPLICATION_ID, "MoonProto SDK tests")
+            .with_transport_mode(cfg.transport_mode).with_client_id(rand::random()),
+        ConnectConfig::new(InitConfig { subscribe_logs: false, ..InitConfig::default() })
+            .with_connect_timeout(cfg.connect_timeout),
+        cfg.connect_timeout + cfg.wait,
+    ).expect("Linux disk: connect");
+    // A freshly started core needs two device samples to calculate busy time.
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut reported = None;
+    loop {
+        for event in client.drain_events() {
+            if let Event::KernelHealth(health) = event {
+                reported = health.disk_busy_percent.zip(health.disk_used_percent);
+            }
+        }
+        let health = client.snapshot().expect("Linux disk: ready snapshot").kernel_health();
+        if let Some((busy, used)) = reported {
+            assert!(busy <= 100 && used <= 100);
+            if reported == health.disk_busy_percent.zip(health.disk_used_percent) {
+                println!("OK: FIRETEST Linux disk event and snapshot agree: disk busy={busy}%, root used={used}%");
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "Linux disk: event={reported:?}, snapshot={health:?}");
+        std::thread::sleep(PUMP_SLICE);
+    }
+    client.disconnect().unwrap();
+    client.wait_finished().unwrap();
+}
+
+#[test]
 #[ignore = "live Linux core required; reads saved VPS status without starting maintenance"]
 fn fire_test_linux_update_status() {
     let _guard = firetest_live_test_lock();

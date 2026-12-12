@@ -35,7 +35,7 @@
 //!   connect/AuthDone/InitDone, BaseCheck/AuthCheck, markets/indexes/update,
 //!   retained LastPrice/trades, derived trade/LastPrice snapshot, non-blocking
 //!   CoinCard 4h candle request, trades + orderbook streams, ParseFailed=0,
-//!   CPU summary.
+//!   CPU summary and available Linux disk readings.
 //! - `MOONPROTO_FIRETEST_PROFILE=full` or unset — the complete destructive
 //!   public `MoonClient` health/stress scenario below. Requires
 //!   `allow_mutation=true`. Includes session-profit full/diff synchronization,
@@ -4647,6 +4647,23 @@ fn kernel_health_is_complete(health: KernelHealth) -> bool {
         && health.core_round_trip_ms.is_some()
 }
 
+fn log_kernel_health(label: &str, health: KernelHealth) {
+    let percent = |value: Option<u8>| value.map_or_else(|| "n/a".to_owned(), |v| format!("{v}%"));
+    println!(
+        "OK: FIRETEST {label}: kernel CPU process={}%, system={}%, memory used={}MB free={}MB cores={}, \
+         disk busy={}, root used={}, core RTT={:?}ms, order API latency={:?}ms",
+        health.process_cpu_percent,
+        health.system_cpu_percent,
+        health.used_memory_mb.unwrap(),
+        health.free_physical_memory_mb.unwrap(),
+        health.logical_cpu_count.unwrap(),
+        percent(health.disk_busy_percent),
+        percent(health.disk_used_percent),
+        health.core_round_trip_ms,
+        health.order_api_latency_ms
+    );
+}
+
 #[test]
 fn kernel_health_gate_accepts_received_zero_rtt_but_requires_ping() {
     let mut health = KernelHealth {
@@ -6285,16 +6302,7 @@ fn run_moonclient_public_smoke(
     let health = stats
         .kernel_health
         .expect("healthy MoonClient path must retain kernel telemetry");
-    println!(
-        "OK: FIRETEST {label}: kernel CPU process={}%, system={}%, memory used={}MB free={}MB cores={}, core RTT={:?}ms, order API latency={:?}ms",
-        health.process_cpu_percent,
-        health.system_cpu_percent,
-        health.used_memory_mb.unwrap(),
-        health.free_physical_memory_mb.unwrap(),
-        health.logical_cpu_count.unwrap(),
-        health.core_round_trip_ms,
-        health.order_api_latency_ms
-    );
+    log_kernel_health(label, health);
     let license = stats
         .kernel_license_state
         .expect("healthy MoonClient path must retain kernel license state");
@@ -10962,17 +10970,7 @@ fn fire_test_active_library_health() {
             let health = stats
                 .kernel_health
                 .expect("initial health must retain kernel telemetry");
-            println!(
-                "OK: FIRETEST {}: kernel CPU process={}%, system={}%, memory used={}MB free={}MB cores={}, core RTT={:?}ms, order API latency={:?}ms",
-                stats.label,
-                health.process_cpu_percent,
-                health.system_cpu_percent,
-                health.used_memory_mb.unwrap(),
-                health.free_physical_memory_mb.unwrap(),
-                health.logical_cpu_count.unwrap(),
-                health.core_round_trip_ms,
-                health.order_api_latency_ms
-            );
+            log_kernel_health(&stats.label, health);
             let license = stats
                 .kernel_license_state
                 .expect("initial health must retain kernel license state");

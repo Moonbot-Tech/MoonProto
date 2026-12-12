@@ -250,6 +250,19 @@ Set `MOONPROTO_FIRETEST_PROFILE = "full"` for the full health scenario. Keep the
 exact name filter: without it, Cargo also runs the separate ignored tests below;
 the quick-profile setting does not make those tests read-only.
 
+Both profiles print `disk busy` (device I/O activity) and `root used` (space
+used on `/`, as in `df /`) in the core health summary. An unavailable reading
+appears as `n/a`. A measured zero appears as `0%`. The general health check
+does not wait for a disk sample.
+
+To require both readings on a Linux core with [disk telemetry](../docs/events.md),
+run this read-only check. It allows 25 seconds after connection for the first
+complete sample and checks that the event and retained snapshot agree.
+
+```powershell
+cargo test --release --features diagnostics --test fire_test core_management::fire_test_linux_disk -- --exact --ignored --nocapture
+```
+
 `fire_test_extreme_memory_mode` targets a Linux systemd core running N7+. It
 resubmits the mode reported by Ping, checks the addressed receipt and both
 clients' retained mode, and requests no mode change or restart. Local tests
