@@ -8,6 +8,11 @@ The deterministic tests include a lost request followed by delayed matching stop
 updates, supersession, disconnect, and the same byte fixture produced on Windows
 and Linux.
 
+The full `RestartNow` scenario uses the active strategy IDs reported by MoonBot
+7.73 N12 and later. Both clients must see the test strategy start and then
+leave the active set before FireTest deletes it. A checked box alone cannot
+confirm either transition.
+
 On a separate spot test core with emulation enabled, run
 `spot_currency::fire_test_spot_currency_switch` in `fire_test` explicitly with
 `--ignored --exact --nocapture --test-threads=1`. It checks an unchanged currency,

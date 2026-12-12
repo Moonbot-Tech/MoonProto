@@ -9292,38 +9292,58 @@ fn wait_strategy_runtime_state(cfg: &FireConfig, a: &mut Session, b: &mut Sessio
 }
 
 fn run_runtime_restart_now_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
-    // RestartNow starts checked strategies. A clean test core need not have any;
-    // own an inert checked fixture instead of relying on somebody else's strategies.
-    let id = rand::random::<u64>();
-    let mut fixture = firetest_strategy(cfg);
-    fixture.strategy_id = id;
-    fixture.checked = true;
-    fixture.fields.insert("StrategyName", FieldValue::String("FireTest restart fixture".into()));
-    fixture.fields.insert("AcceptCommands", FieldValue::Bool(false));
-    fixture.fields.insert("AutoBuy", FieldValue::Bool(false));
-    fixture.fields.insert("EmulatorMode", FieldValue::Bool(true));
-    let mut rows = a.state_snapshot().strategy_snapshot_vec();
-    rows.push(fixture);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    // Keep the same inert fixture across interrupted runs, even on an empty core.
+    const ID: u64 = 0x6ABF_DF06_1A7C_849D;
+    const NAME: &str = "FireTest restart fixture";
+    let running = wait_strategy_runtime_state(cfg, a, b)
+        && a.state_snapshot().strats().active_strategy_ids().expect("RestartNow requires active IDs")
+            .iter().any(|&active| active != ID);
+    if let Some(row) = a.strategy_snapshot(ID) {
+        assert!(row.path.as_ref() == "FireTest" && row.strategy_name() == Some(NAME), "RestartNow fixture ID collision");
+        if !row.checked {
+            a.client.strategies().set_checked(ID, true).unwrap();
+            a.client.strategies().send_checked_delta().unwrap();
+        }
+    } else {
+        let mut fixture = firetest_strategy(cfg);
+        fixture.strategy_id = ID;
+        fixture.checked = true;
+        fixture.fields.insert("StrategyName", FieldValue::String(NAME.into()));
+        fixture.fields.insert("AcceptCommands", FieldValue::Bool(false));
+        fixture.fields.insert("AutoBuy", FieldValue::Bool(false));
+        fixture.fields.insert("EmulatorMode", FieldValue::Bool(true));
+        let mut rows = a.state_snapshot().strategy_snapshot_vec();
+        rows.push(fixture);
         a.sync_local_strategies(&rows);
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(pump_pair_until_sessions(a, b, cfg.wait, "RestartNow checked fixture", |a, b|
-            [a, b].into_iter().all(|s| s.strategy_snapshot(id).is_some_and(|s| s.checked))));
-        run_runtime_restart_now_gate_body(cfg, a, b);
+            [a, b].into_iter().all(|s| s.strategy_snapshot(ID).is_some_and(|s| s.checked))));
+        run_runtime_restart_now_gate_body(cfg, a, b, ID);
     }));
-    a.client.strategies().delete(id, "").unwrap();
+    // The core rejects deletion of an active strategy. Start applies the new
+    // checked set, so the other checked strategies can keep running.
+    if running {
+        a.client.strategies().set_checked(ID, false).unwrap();
+        a.client.strategies().start().unwrap();
+    } else {
+        a.client.strategies().stop().unwrap();
+    }
+    assert!(pump_pair_until_sessions(a, b, cfg.connect_timeout, "RestartNow restore strategy state", |a, b|
+        [a, b].into_iter().all(|s| strategy_runtime_state(s) == Some(running)
+            && s.state_snapshot().strats().active_strategy_ids().is_some_and(|ids| !ids.contains(&ID)))));
+    a.client.strategies().delete(ID, "").unwrap();
     assert!(pump_pair_until_sessions(a, b, cfg.wait, "RestartNow fixture cleanup", |a, b|
-        a.strategy_snapshot(id).is_none() && b.strategy_snapshot(id).is_none()));
+        a.strategy_snapshot(ID).is_none() && b.strategy_snapshot(ID).is_none()));
     if let Err(error) = result { std::panic::resume_unwind(error); }
 }
 
-fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
+fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Session, id: u64) {
     let original_runtime = wait_ui_runtime_state(cfg, a, b);
     assert!(
         original_runtime.is_started && original_runtime.auto_detect_active,
         "FireTest RestartNow gate requires an already started/non-passive test server because the protocol has no inverse command to restore MarketActive/PassiveMode; initial runtime_state={original_runtime:?}"
     );
-    let restore_strategies_running = wait_strategy_runtime_state(cfg, a, b);
-
     a.client
         .strategies()
         .stop()
@@ -9356,8 +9376,8 @@ fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut 
             |a, b| {
                 let a_stats = a.snapshot();
                 let b_stats = b.snapshot();
-                strategy_runtime_state(a) == Some(true)
-                    && strategy_runtime_state(b) == Some(true)
+                [a, b].into_iter().all(|s| s.state_snapshot().strats().active_strategy_ids()
+                    .is_some_and(|ids| ids.contains(&id)))
                     && a_stats.runtime_state_events > before_a_runtime_events
                     && b_stats.runtime_state_events > before_b_runtime_events
                     && a_stats
@@ -9376,25 +9396,6 @@ fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut 
         b.snapshot().summary()
     );
     println!("OK: RestartNow command restarted checked strategies and broadcast runtime state");
-
-    if !restore_strategies_running {
-        a.client
-            .strategies()
-            .stop()
-            .expect("MoonClient strategy stop must queue after RestartNow gate");
-        assert!(
-            pump_pair_until_sessions(
-                a,
-                b,
-                cfg.connect_timeout,
-                "RestartNow restore stopped strategies",
-                |a, b| strategy_runtime_state(a) == Some(false)
-                    && strategy_runtime_state(b) == Some(false)
-            ),
-            "FireTest RestartNow gate could not restore original strategies_running=false within {:?}",
-            cfg.connect_timeout
-        );
-    }
 }
 
 fn run_moonshot_strategy_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
