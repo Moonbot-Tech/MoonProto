@@ -831,11 +831,15 @@ impl MoonMarkets<'_> {
 
     /// Request core-calculated volumes and deltas for every market, without subscribing to trades.
     ///
-    /// Returns after queueing the request. Completion emits `MarketsEvent::StatsUpdated`
-    /// or `StatsRefreshFailed`; read the values through `MarketHandle::stats()`.
+    /// Returns the queued request UID. Match it to `request_uid` in
+    /// `MarketsEvent::StatsUpdated` or `MarketsEvent::StatsRefreshFailed`.
+    /// After a timeout, a new call has its own UID. A late reply keeps the original UID.
     /// There is no automatic refresh on startup, a timer, or reconnect.
-    pub fn refresh_stats(&self) -> Result<(), MoonClientError> {
-        self.client.send_no_reply(RuntimeCommand::MarketStatsRefresh)
+    pub fn refresh_stats(&self) -> Result<u64, MoonClientError> {
+        let payload = crate::commands::engine_request::get_markets_stats();
+        let request_uid = super::engine_request_uid(&payload).expect("market stats request header");
+        self.client.send_no_reply(RuntimeCommand::MarketStatsRefresh(payload))?;
+        Ok(request_uid)
     }
 }
 

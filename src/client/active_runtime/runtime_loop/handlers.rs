@@ -188,8 +188,8 @@ pub(super) fn handle_command(
             dispatcher.set_deltas_by_trades(enabled);
             false
         }
-        RuntimeCommand::MarketStatsRefresh => {
-            client.send_api_request(&crate::commands::engine_request::get_markets_stats());
+        RuntimeCommand::MarketStatsRefresh(payload) => {
+            client.send_typed_domain_cmd(payload, Command::API);
             false
         }
         RuntimeCommand::BalanceRefresh => {

@@ -5064,24 +5064,31 @@ fn api_manual_stats_emit_completion_or_failure_without_trade_subscription() {
     seed_event_markets(&mut d, &["BTCUSDT"]);
     let mut data = vec![0; 78];
     data[..4].copy_from_slice(&1i32.to_le_bytes());
-    let payload = api_response_payload_ver(3, EngineMethod::GetMarketsStats, &data);
+    // The retry succeeds before the old request's rejection arrives.
+    // Neither request UID is the response header's own UID (0xAA).
+    let first = 0x1234_0000_0000_00BBu64;
+    let retry = 0x5678_0000_0000_00BBu64;
+    let mut payload = api_response_payload_ver(3, EngineMethod::GetMarketsStats, &data);
+    payload[11..19].copy_from_slice(&retry.to_le_bytes());
     let events = d.dispatch(Command::API, &payload, 1000);
     assert!(events.iter().any(|e| matches!(e,
-        Event::Markets(MarketsEvent::StatsUpdated { count: 1 }))));
+        Event::Markets(MarketsEvent::StatsUpdated { request_uid, count: 1 }) if *request_uid == retry)));
     let btc = d.markets.get("BTCUSDT").unwrap();
     assert_eq!(btc.stats(), Some(crate::state::MarketStats::default()));
 
     let mut rejected = api_response_payload_ver(3, EngineMethod::GetMarketsStats, &[]);
+    rejected[11..19].copy_from_slice(&first.to_le_bytes());
     rejected[20] = 0; // Success=false, as an old core's Unknown method response.
     rejected[21..25].copy_from_slice(&400i32.to_le_bytes());
     let events = d.dispatch(Command::API, &rejected, 2000);
     assert!(events.iter().any(|e| matches!(e,
-        Event::Markets(MarketsEvent::StatsRefreshFailed { message }) if message.starts_with("400:"))));
+        Event::Markets(MarketsEvent::StatsRefreshFailed { request_uid, message })
+            if *request_uid == first && message.starts_with("400:"))));
     assert_eq!(btc.stats(), Some(crate::state::MarketStats::default()));
 
     let bad = api_response_payload_ver(3, EngineMethod::GetMarketsStats, &[1]);
     assert!(d.dispatch(Command::API, &bad, 3000).iter().any(|e| matches!(e,
-        Event::Markets(MarketsEvent::StatsRefreshFailed { .. }))));
+        Event::Markets(MarketsEvent::StatsRefreshFailed { request_uid: 0xBB, .. }))));
     assert_eq!(btc.stats(), Some(crate::state::MarketStats::default()));
 }
 
@@ -5108,7 +5115,7 @@ fn manual_stats_survive_transport_reconnect_but_clear_on_new_core() {
     client.testing_set_peer_app_tokens(2, 1);
     dispatch_active_packet_for_test(&mut d, Command::API, &payload, 1200, &mut events, &client, &mut actions);
     assert_eq!(btc.stats(), None, "a new core clears the old values and cannot use stale indexes");
-    assert!(events.iter().any(|e| matches!(e, Event::Markets(MarketsEvent::StatsRefreshFailed { .. }))));
+    assert!(events.iter().any(|e| matches!(e, Event::Markets(MarketsEvent::StatsRefreshFailed { request_uid: 0xBB, .. }))));
     d.markets.apply_markets_indexes(vec!["BTCUSDT".into()]);
     client.testing_set_peer_app_tokens(2, 2);
     dispatch_active_packet_for_test(&mut d, Command::API, &payload, 1300, &mut events, &client, &mut actions);

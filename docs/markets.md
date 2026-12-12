@@ -182,18 +182,34 @@ that filter or sort by those values.
 
 ## Manual Volumes And Deltas
 
-Call `client.markets().refresh_stats()?` when the user requests an update. One
-request fetches the core's already calculated values for every market; no trade,
-orderbook, or candle subscription is needed.
+`client.markets().refresh_stats()` returns `Result<u64, MoonClientError>`.
+One call queues a request for the core's calculated values for every market.
+No trade, orderbook, or candle subscription is needed.
 
 ```rust
-client.markets().refresh_stats()?;
-// After Event::Markets(MarketsEvent::StatsUpdated { .. }):
-if let Some(stats) = market.stats() {
-    println!("24h volume={} 1h volume={} 1m delta={}%",
-        stats.volume_24h, stats.volume_1h, stats.delta_1m);
+use moonproto::{Event, state::MarketsEvent};
+
+let expected = client.markets().refresh_stats()?;
+// In the event handler for this client:
+match event {
+    Event::Markets(MarketsEvent::StatsUpdated { request_uid, count }) if request_uid == expected => {
+        println!("Updated {count} markets");
+        if let Some(stats) = market.stats() {
+            println!("24h volume={} 1m delta={}%", stats.volume_24h, stats.delta_1m);
+        }
+    }
+    Event::Markets(MarketsEvent::StatsRefreshFailed { request_uid, message }) if request_uid == expected => {
+        eprintln!("Refresh failed: {message}");
+    }
+    _ => {}
 }
 ```
+
+If your application times out and retries, replace the expected UID with the
+one returned by the new call. A late success or failure keeps its original UID.
+Compare by equality within the same client. UIDs do not indicate time or order.
+The timeout does not cancel the previous request. Each valid response still
+updates the shared `market.stats()` values in arrival order.
 
 `MarketStats` contains only these values:
 
@@ -216,9 +232,8 @@ the same core retains the previous values. Successful refreshes also update
 `Market::volume` with the received 24-hour volume.
 
 There is no timer, startup request, automatic retry, or refresh on reconnect.
-The return from `refresh_stats()` means the request was queued. Completion emits
-`MarketsEvent::StatsUpdated { count }`; server rejection, invalid data, or stale
-market indexes emit `StatsRefreshFailed { message }` and preserve prior values.
+Server rejection, invalid statistics, or stale market indexes emit
+`StatsRefreshFailed` and preserve prior values.
 If initialization or a market-list refresh was in progress, retry manually after
 it completes. Connection loss is reported through normal lifecycle events.
 A core implementing this operation is required; older cores report an unknown
@@ -253,8 +268,8 @@ pub enum MarketsEvent {
     MarketsListReplaced { count: usize, corr_count: usize },
     NewMarketsAdded { names: Vec<String> },
     PricesUpdated { count: usize, included_funding: bool, included_corr: bool },
-    StatsUpdated { count: usize },
-    StatsRefreshFailed { message: String },
+    StatsUpdated { request_uid: u64, count: usize },
+    StatsRefreshFailed { request_uid: u64, message: String },
     IndexesUpdated { count: usize },
     TokenTagsUpdated { count: usize },
 }

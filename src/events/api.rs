@@ -169,14 +169,15 @@ impl EventDispatcher {
         out: &mut Vec<Event>,
     ) {
         if resp.method == EngineMethod::GetMarketsStats {
+            let request_uid = resp.request_uid;
             let result = if resp.success {
                 self.markets.apply_market_stats_payload(&resp.data).map_err(str::to_owned)
             } else {
                 Err(format!("{}: {}", resp.error_code, resp.error_msg))
             };
             out.push(Event::Markets(match result {
-                Ok(count) => MarketsEvent::StatsUpdated { count },
-                Err(message) => MarketsEvent::StatsRefreshFailed { message },
+                Ok(count) => MarketsEvent::StatsUpdated { request_uid, count },
+                Err(message) => MarketsEvent::StatsRefreshFailed { request_uid, message },
             }));
         }
         if resp.success {

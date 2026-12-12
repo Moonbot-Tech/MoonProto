@@ -65,7 +65,8 @@ application examples: some are intentionally low-level protocol guards.
   An explicit compatibility run can set
   `MOONPROTO_FIRETEST_EXPECT_HISTORY_UNAVAILABLE=1`; it requires an unavailable
   result instead and does not count as live verification of N11 history.
-  Both profiles also require two manual volumes/deltas refreshes on a separate
+  Both profiles queue two manual volumes/deltas refreshes before waiting for
+  either reply. Each request UID must complete once, in either order, on a
   client with no trade, orderbook, or candle subscription. Every retained market
   must receive finite values, the response must contain nonzero core volumes
   and deltas, and refreshes must leave subscriptions unchanged. Startup must not

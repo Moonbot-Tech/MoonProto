@@ -2898,11 +2898,7 @@ mod tests {
         assert!(deferred.is_empty());
     }
 
-    #[test]
-    fn public_service_edits_preserve_credentials_and_independent_requests_through_startup() {
-        use crate::state::{WatchDogEdit, WatchDogSettings};
-        use serde_json::json;
-
+    fn queued_public_client() -> (MoonClient, RuntimeReceiver) {
         let (tx, rx) = runtime_channel();
         let public = MoonClient {
             tx,
@@ -2917,6 +2913,37 @@ mod tests {
             join: Default::default(),
             lifecycle_join: Default::default(),
         };
+        (public, rx)
+    }
+
+    #[test]
+    fn market_stats_retry_preserves_both_public_uids_through_dispatch() {
+        let (public, rx) = queued_public_client();
+        let first = public.markets().refresh_stats().unwrap();
+        let mut deferred = VecDeque::new();
+        drain_commands_during_startup(&rx, &mut deferred);
+        let retry = public.markets().refresh_stats().unwrap();
+        assert_ne!(first, retry);
+
+        let mut client = ready_client();
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        drain_deferred_and_live_commands(&mut client, &mut dispatcher, &rx, &mut pending, &mut deferred);
+        let (sent, _, _) = client.take_send_queues_for_test();
+        assert_eq!(sent.len(), 2);
+        for (item, uid) in sent.iter().zip([first, retry]) {
+            assert_eq!(item.cmd, Command::API.to_byte());
+            assert_eq!(engine_request_method(&item.data), Some(EngineMethod::GetMarketsStats));
+            assert_eq!(engine_request_uid(&item.data), Some(uid));
+        }
+    }
+
+    #[test]
+    fn public_service_edits_preserve_credentials_and_independent_requests_through_startup() {
+        use crate::state::{WatchDogEdit, WatchDogSettings};
+        use serde_json::json;
+
+        let (public, rx) = queued_public_client();
         let mut settings = WatchDogSettings {
             entries: vec![WatchDogEdit { id: "core-id".into(), ..Default::default() }],
             ..Default::default()

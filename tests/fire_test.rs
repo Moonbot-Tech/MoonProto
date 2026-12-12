@@ -6126,22 +6126,7 @@ fn run_manual_market_stats_check(cfg: &FireConfig, keys: ImportedKeys) {
     assert!(subscriptions.orderbooks.is_empty());
     assert!(subscriptions.live_candles.is_empty());
 
-    for request in 1..=2 {
-        client.markets().refresh_stats().expect("manual stats: enqueue request");
-        let deadline = Instant::now() + cfg.wait;
-        let count = 'wait: loop {
-            for event in client.drain_events() {
-                match event {
-                    Event::Markets(MarketsEvent::StatsUpdated { count }) => break 'wait count,
-                    Event::Markets(MarketsEvent::StatsRefreshFailed { message }) => {
-                        panic!("manual stats: core rejected refresh: {message}");
-                    }
-                    _ => {}
-                }
-            }
-            assert!(Instant::now() < deadline, "manual stats: response timed out");
-            std::thread::sleep(PUMP_SLICE);
-        };
+    let check_markets = |uid: u64, count: usize| {
         assert!(count >= markets.len(), "manual stats: missing markets in full response");
         let mut nonzero_volumes = 0;
         let mut nonzero_deltas = 0;
@@ -6158,7 +6143,32 @@ fn run_manual_market_stats_check(cfg: &FireConfig, keys: ImportedKeys) {
         assert!(nonzero_volumes > 0, "manual stats: no core volumes received");
         assert!(nonzero_deltas > 0, "manual stats: no core deltas received");
         assert_eq!(client.active_subscriptions(), subscriptions, "stats must not change subscriptions");
-        println!("OK: FIRETEST manual market stats #{request}: {count} markets, volumes={nonzero_volumes}, deltas={nonzero_deltas}, no trades subscription");
+        println!("OK: FIRETEST manual market stats uid={uid}: {count} markets, volumes={nonzero_volumes}, deltas={nonzero_deltas}, no trades subscription");
+    };
+
+    // Keep both requests in flight. Their replies may arrive in either order or in one drain.
+    let mut pending = HashSet::new();
+    for _ in 0..2 {
+        let uid = client.markets().refresh_stats().expect("manual stats: enqueue request");
+        assert!(pending.insert(uid), "manual stats: reused request UID {uid}");
+    }
+    let deadline = Instant::now() + cfg.wait;
+    loop {
+        for event in client.drain_events() {
+            match event {
+                Event::Markets(MarketsEvent::StatsUpdated { request_uid, count }) => {
+                    assert!(pending.remove(&request_uid), "manual stats: unexpected or duplicate response {request_uid}");
+                    check_markets(request_uid, count);
+                }
+                Event::Markets(MarketsEvent::StatsRefreshFailed { request_uid, message }) => {
+                    panic!("manual stats: request {request_uid} failed: {message}");
+                }
+                _ => {}
+            }
+        }
+        if pending.is_empty() { break; }
+        assert!(Instant::now() < deadline, "manual stats: timed out waiting for {pending:?}");
+        std::thread::sleep(PUMP_SLICE);
     }
     client.disconnect().expect("manual stats: disconnect");
     client.wait_finished().expect("manual stats: runtime shutdown");

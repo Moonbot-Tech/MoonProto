@@ -307,10 +307,10 @@ pub enum MarketsEvent {
         included_funding: bool,
         included_corr: bool,
     },
-    /// A manual volumes/deltas refresh was applied to the retained market handles.
-    StatsUpdated { count: usize },
-    /// A manual refresh failed; the previous values remain available.
-    StatsRefreshFailed { message: String },
+    /// The volumes/deltas request identified by the UID from `refresh_stats()` was applied.
+    StatsUpdated { request_uid: u64, count: usize },
+    /// The request identified by the UID from `refresh_stats()` failed. Prior values remain available.
+    StatsRefreshFailed { request_uid: u64, message: String },
     /// The server-index market-name map was updated.
     IndexesUpdated { count: usize },
     /// Token tags were updated.
