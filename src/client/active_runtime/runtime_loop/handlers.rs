@@ -273,8 +273,8 @@ pub(super) fn handle_command(
             dispatcher.send_strategy_checked_delta(client);
             false
         }
-        RuntimeCommand::StrategyStartStop { is_start } => {
-            dispatcher.ui_strat_start_stop_v2(client, is_start);
+        RuntimeCommand::StrategyStartStop { request_uid, is_start } => {
+            dispatcher.ui_strat_start_stop_v2(client, request_uid, is_start);
             false
         }
         RuntimeCommand::ReportSchemaRefresh => {

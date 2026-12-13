@@ -24,6 +24,25 @@ fn apply_startup(dispatcher: &mut EventDispatcher, revision: u64, ids: &[u64]) {
 }
 
 #[test]
+fn start_stop_receipts_identify_the_click_without_changing_the_running_set() {
+    let desc = crate::commands::registry::find_descriptor(Command::Strat, 13).unwrap();
+    assert_eq!(desc.max_retries, 6);
+    assert_eq!(desc.priority, crate::commands::registry::CommandPriority::High);
+    let mut dispatcher = EventDispatcher::new();
+    let _ = dispatcher.dispatch(Command::Strat, &runtime_packet(3, &[72]), 0);
+    for uid in [99u64, 42, 99] {
+        let mut ack = vec![13, 4, 0];
+        ack.extend_from_slice(&uid.to_le_bytes());
+        assert!(StratCommand::parse(&ack[..10]).is_none());
+        let events = dispatcher.dispatch(Command::Strat, &ack, 0);
+        assert!(matches!(events.as_slice(), [Event::Strat(crate::state::StratEvent::StartStopAck {
+            request_uid
+        })] if *request_uid == uid));
+        assert_eq!(dispatcher.strats.active_strategy_ids().as_deref(), Some([72].as_slice()));
+    }
+}
+
+#[test]
 fn runtime_membership_orders_startup_and_live_updates_independently_of_checkboxes() {
     let mut dispatcher = EventDispatcher::new();
     dispatcher.strats.upsert(11, 0, "");

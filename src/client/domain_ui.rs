@@ -53,10 +53,11 @@ impl Client {
     /// owned strategy state like Delphi `TStratStartStopCommandV2.Create`.
     pub(crate) fn ui_strat_start_stop_v2(
         &self,
+        request_uid: u64,
         is_start: bool,
         items: &[crate::commands::strat::StratCheckedItem],
     ) {
-        let raw = crate::commands::ui::build_strat_start_stop_v2(rand::random(), is_start, items);
+        let raw = crate::commands::ui::build_strat_start_stop_v2(request_uid, is_start, items);
         self.send_typed_domain_cmd(raw, Command::UI);
     }
 

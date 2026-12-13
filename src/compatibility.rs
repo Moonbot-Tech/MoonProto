@@ -23,6 +23,7 @@ pub const fn core_compatibility() -> CoreCompatibility {
         minimum_core_version: "7.74 F6",
         comment: "7.74 F6 checks the selected report database when hiding or restoring rows. \
                   Update both sides for these actions. Earlier compatible cores can still serve report data. \
+                  F6 also acknowledges strategy Start and Stop by request UID, even for an unchanged running set. \
                   7.74 F4 reports Linux disk activity and root filesystem usage through snapshot().kernel_health(). \
                   Both readings retain the latest sample between reports; None means no measurement and Some(0) is a valid zero. \
                   7.73 N12 reports the IDs of actually running strategies through snapshot().strats().active_strategy_ids(), independently of checkbox selection. \

@@ -213,6 +213,7 @@ impl StratsState {
             StratCommand::SchemaRequest { .. } => None,
             StratCommand::Skipped { .. } => None,
             StratCommand::Schema(schema) => Some(self.apply_schema_raw(schema.data)),
+            StratCommand::StartStopAck { request_uid } => Some(StratEvent::StartStopAck { request_uid }),
             StratCommand::RuntimeState(state) => {
                 if let Some((revision, _)) = &self.active_strategies {
                     if state.active.as_ref().is_none_or(|(incoming, _)| incoming < revision) {

@@ -15,6 +15,7 @@
 //! - 9 — TDetectSignalCommand (S→C, High, chart detect/alert fact)
 //! - 10 — TStratRuntimeState (S→C, Sliced, current strategy run state)
 //! - 11/12 — core edit-history request/page (High/Sliced, version 4)
+//! - 13 — execution acknowledgement for Start/Stop (High, header only)
 //!
 //! ## Note on TStratSnapshot.Data
 //! `Data: bytes(Size)` is the serialized `TStrategySerializer` bin format (RTTI-driven,
@@ -263,6 +264,7 @@ pub enum StratCommand {
     DetectSignal(DetectSignalCommand),
     RuntimeState(StratRuntimeState),
     HistoryPage(super::strat_history::HistoryPage),
+    StartStopAck { request_uid: u64 },
     /// Header is valid, but protocol version is newer than this library can
     /// parse. Delphi registry marks this as `FSkipped` and returns the base
     /// command class.
@@ -297,6 +299,7 @@ impl StratCommand {
 
         match cmd_id {
             12 => super::strat_history::HistoryPage::parse(uid, &payload[11..]).map(Self::HistoryPage),
+            13 => Some(Self::StartStopAck { request_uid: uid }),
             CMD_SNAPSHOT_REQUEST => Some(StratCommand::SnapshotRequest { uid }),
             CMD_SNAPSHOT => {
                 // ServerEpoch:UInt64(8) + ClientMaxLastDate:UInt64(8) + Size:Cardinal(4) + Full:bool(1) + Data:bytes(Size)

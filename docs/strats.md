@@ -341,8 +341,16 @@ if was_running {
 }
 ```
 
-`start()` and `stop()` are asynchronous intents. They queue the command and the
-next retained runtime-state update confirms what the core actually applied.
+Both calls return a random request UID immediately. MoonBot **7.74 F6**
+sends `StratEvent::StartStopAck { request_uid }` to the caller after processing
+the command, even if the running set did not change. Keep the latest pending
+UID for that connection. Clear it on the first match or disconnect and ignore
+other receipts. A missing receipt leaves execution unknown. Do not repeat the
+action automatically.
+
+Use `active_strategy_ids()` to render current activity. A receipt cannot tell
+which strategies are still running. A runtime update or a checkbox echo cannot
+confirm a particular click.
 
 ## Strategy Schema
 

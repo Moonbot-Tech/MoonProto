@@ -1113,11 +1113,6 @@ impl MoonClient {
         self.send_no_reply(RuntimeCommand::StrategySendCheckedDelta)
     }
 
-    /// Start or stop strategies with the checked-delta runtime semantics.
-    pub(crate) fn strategy_start_stop(&self, is_start: bool) -> Result<(), MoonClientError> {
-        self.send_no_reply(RuntimeCommand::StrategyStartStop { is_start })
-    }
-
     /// Request runtime shutdown and return immediately.
     pub fn disconnect(&self) -> Result<(), MoonClientError> {
         self.shutdown.store(true, Ordering::Relaxed);
@@ -1411,7 +1406,7 @@ mod tests {
     }
 
     #[test]
-    fn strategy_public_api_applies_to_orders_only_when_explicitly_requested() {
+    fn strategy_public_api_preserves_edit_flags_and_start_stop_uids() {
         let (tx, rx) = runtime_channel();
         let client = MoonClient {
             server_time_delta_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
@@ -1426,6 +1421,14 @@ mod tests {
             join: Default::default(),
             lifecycle_join: Default::default(),
         };
+        let start = client.strategies().start().unwrap();
+        let stop = client.strategies().stop().unwrap();
+        assert_ne!(start, stop);
+        for (uid, expected_start) in [(start, true), (stop, false)] {
+            assert_ne!(uid, 0);
+            assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::StrategyStartStop { request_uid, is_start }
+                if request_uid == uid && is_start == expected_start));
+        }
         client.strategies().sync_local_strategies(Vec::new()).unwrap();
         client.strategies().sync_local_strategies_and_apply_to_orders(Vec::new()).unwrap();
         client.strategies().sync_local_strategies(Vec::new()).unwrap();

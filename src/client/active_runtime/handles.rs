@@ -1972,14 +1972,21 @@ impl MoonStrategies<'_> {
         self.client.send_strategy_checked_delta()
     }
 
-    /// Start checked strategies.
-    pub fn start(&self) -> Result<(), MoonClientError> {
-        self.client.strategy_start_stop(true)
+    /// Start checked strategies and return the request UID immediately.
+    /// MoonBot 7.74 F6 acknowledges execution via [`crate::state::StratEvent::StartStopAck`].
+    pub fn start(&self) -> Result<u64, MoonClientError> {
+        self.start_stop(true)
     }
 
-    /// Stop checked strategies.
-    pub fn stop(&self) -> Result<(), MoonClientError> {
-        self.client.strategy_start_stop(false)
+    /// Stop all strategies, preserving the checked selection. See [`Self::start`] for acknowledgement.
+    pub fn stop(&self) -> Result<u64, MoonClientError> {
+        self.start_stop(false)
+    }
+
+    fn start_stop(&self, is_start: bool) -> Result<u64, MoonClientError> {
+        let request_uid = random_nonzero_u64();
+        self.client.send_no_reply(RuntimeCommand::StrategyStartStop { request_uid, is_start })?;
+        Ok(request_uid)
     }
 }
 

@@ -70,6 +70,7 @@ pub(super) enum RuntimeCommand {
     },
     StrategySendCheckedDelta,
     StrategyStartStop {
+        request_uid: u64,
         is_start: bool,
     },
     ReportSchemaRefresh,

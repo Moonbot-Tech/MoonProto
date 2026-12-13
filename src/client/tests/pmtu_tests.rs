@@ -471,7 +471,7 @@ fn strategy_start_stop_slices_checked_delta_within_pmtu() {
                 client.actual_pmtu = pmtu;
                 client.encode_cipher = Some(crypto::cipher_from_key(&[0; 16]));
                 client.recv.data_read_state.decode_cipher = Some(crypto::cipher_from_key(&[0; 16]));
-                client.ui_strat_start_stop_v2(is_start, &items);
+                client.ui_strat_start_stop_v2(42, is_start, &items);
                 let (sliced, high, low) = client.take_send_queues_for_test();
                 assert!(high.is_empty() && low.is_empty(), "start/stop must use fragmentation, count={count}");
                 assert_eq!(sliced.len(), 1, "the action is sent even without a checked delta");
@@ -527,9 +527,9 @@ fn reordered_sliced_strategy_actions_keep_the_latest_core_intent() {
     let items: Vec<_> = (0..300u64).map(|i| StratCheckedItem {
         strategy_id: (i + 1).wrapping_mul(0x9e3779b97f4a7c15u64), checked: true,
     }).collect();
-    client.ui_strat_start_stop_v2(true, &items);
+    client.ui_strat_start_stop_v2(42, true, &items);
     client.sender_internal().ui_strat_start_stop_v2(false, &[]);
-    client.ui_strat_start_stop_v2(true, &items);
+    client.ui_strat_start_stop_v2(43, true, &items);
     let (sliced, high, low) = client.take_send_queues_for_test();
     assert!(high.is_empty() && low.is_empty());
     assert_eq!(sliced.len(), 3);
@@ -575,7 +575,7 @@ fn reordered_sliced_strategy_actions_keep_the_latest_core_intent() {
     // Recreating a client does not restart the existing process-wide sequence.
     let mut rebuilt = Client::new(dummy_cfg());
     rebuilt.testing_set_domain_ready(true);
-    rebuilt.ui_strat_start_stop_v2(false, &[]);
+    rebuilt.ui_strat_start_stop_v2(44, false, &[]);
     let raw = rebuilt.take_send_queues_for_test().0.remove(0).data;
     let UICommand::StratStartStopV2(action) = UICommand::parse(&raw).unwrap() else { panic!() };
     assert!(action.action_id > last_id);

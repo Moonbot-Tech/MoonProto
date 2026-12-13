@@ -574,6 +574,7 @@ struct SessionStats {
     strategy_schema_fields: usize,
     strategy_schema_kinds: usize,
     strategy_runtime_events: u64,
+    last_start_stop_ack: Option<u64>,
     strategies_running: Option<bool>,
     market_events: u64,
     market_list_events: u64,
@@ -669,6 +670,7 @@ impl Clone for SessionStats {
             strategy_schema_fields: self.strategy_schema_fields,
             strategy_schema_kinds: self.strategy_schema_kinds,
             strategy_runtime_events: self.strategy_runtime_events,
+            last_start_stop_ack: self.last_start_stop_ack,
             strategies_running: self.strategies_running,
             market_events: self.market_events,
             market_list_events: self.market_list_events,
@@ -3476,6 +3478,10 @@ fn record_event(
                 event_no,
                 format!("Strat SchemaParseFailed raw={raw_len}"),
             );
+        }
+        Event::Strat(StratEvent::StartStopAck { request_uid }) => {
+            st.last_start_stop_ack = Some(*request_uid);
+            log_server_event(&st, event_no, format!("Strat StartStopAck uid={request_uid}"));
         }
         Event::Strat(StratEvent::RuntimeState { strategies_running }) => {
             st.strategy_events += 1;
@@ -9367,22 +9373,21 @@ fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut 
         original_runtime.is_started && original_runtime.auto_detect_active,
         "FireTest RestartNow gate requires an already started/non-passive test server because the protocol has no inverse command to restore MarketActive/PassiveMode; initial runtime_state={original_runtime:?}"
     );
-    a.client
-        .strategies()
-        .stop()
-        .expect("MoonClient strategy stop must queue before RestartNow gate");
+    let stop_uid = a.client.strategies().stop().expect("strategy stop must queue");
     assert!(
         pump_pair_until_sessions(
             a,
             b,
             cfg.connect_timeout,
             "RestartNow pre-stop strategies",
-            |a, b| strategy_runtime_state(a) == Some(false)
+            |a, b| a.stats.lock().unwrap().last_start_stop_ack == Some(stop_uid)
+                && strategy_runtime_state(a) == Some(false)
                 && strategy_runtime_state(b) == Some(false)
         ),
-        "FireTest RestartNow gate could not stop strategies before restart within {:?}",
+        "FireTest did not confirm Stop {stop_uid} and inactive strategies on both clients within {:?}",
         cfg.connect_timeout
     );
+    assert_ne!(b.snapshot().last_start_stop_ack, Some(stop_uid), "Stop receipt reached a different client");
 
     let before_a_runtime_events = a.snapshot().runtime_state_events;
     let before_b_runtime_events = b.snapshot().runtime_state_events;
@@ -9541,10 +9546,7 @@ fn run_moonshot_strategy_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Se
         cfg.connect_timeout,
         firetest_moonshot_snapshot(b)
     );
-    a.client
-        .strategies()
-        .start()
-        .expect("MoonClient strategy restart must queue");
+    let restart_uid = a.client.strategies().start().expect("strategy restart must queue");
 
     assert!(
         pump_pair_until_sessions(
@@ -9552,7 +9554,8 @@ fn run_moonshot_strategy_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Se
             b,
             cfg.connect_timeout,
             "MoonShot filter lines cleared",
-            |a, _| chart_filter_lines(a, FIRETEST_MOONSHOT_MARKET)
+            |a, _| a.stats.lock().unwrap().last_start_stop_ack == Some(restart_uid)
+                && chart_filter_lines(a, FIRETEST_MOONSHOT_MARKET)
                 .map(|lines| !lines
                     .iter()
                     .any(|line| line_mentions_firetest_moonshot(line)))

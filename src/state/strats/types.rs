@@ -215,6 +215,9 @@ pub enum StratEvent {
         #[doc(hidden)]
         raw_len: usize,
     },
+    /// The core processed this client's Start or Stop, even if the running set did not change.
+    /// Match only the pending UID on this connection. Check `active_strategy_ids()` for current state.
+    StartStopAck { request_uid: u64 },
     /// Server reported whether the global strategy engine is currently running.
     RuntimeState { strategies_running: bool },
 }

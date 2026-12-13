@@ -106,10 +106,11 @@ impl EventDispatcher {
     pub(crate) fn ui_strat_start_stop_v2(
         &self,
         client: &crate::client::Client,
+        request_uid: u64,
         is_start: bool,
     ) -> usize {
         let items = self.strats.checked_delta();
-        client.ui_strat_start_stop_v2(is_start, &items);
+        client.ui_strat_start_stop_v2(request_uid, is_start, &items);
         items.len()
     }
 
