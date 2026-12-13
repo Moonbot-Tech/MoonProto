@@ -575,6 +575,7 @@ struct SessionStats {
     strategy_schema_kinds: usize,
     strategy_runtime_events: u64,
     last_start_stop_ack: Option<u64>,
+    last_report_refusal: Option<u64>,
     strategies_running: Option<bool>,
     market_events: u64,
     market_list_events: u64,
@@ -671,6 +672,7 @@ impl Clone for SessionStats {
             strategy_schema_kinds: self.strategy_schema_kinds,
             strategy_runtime_events: self.strategy_runtime_events,
             last_start_stop_ack: self.last_start_stop_ack,
+            last_report_refusal: self.last_report_refusal,
             strategies_running: self.strategies_running,
             market_events: self.market_events,
             market_list_events: self.market_list_events,
@@ -3659,6 +3661,7 @@ fn record_event(
                     format!("Report RowDelete rec_id={rec_id}")
                 }
                 ReportEvent::RowsChangeRejected { request_uid, current_epoch } => {
+                    st.last_report_refusal = Some(*request_uid);
                     format!("Report RowsChangeRejected uid={request_uid} current_epoch={current_epoch:?}")
                 }
                 ReportEvent::RowsDeleted(change) => format!(
@@ -7360,6 +7363,30 @@ fn wait_report_alive_map(
     )
 }
 
+fn check_stale_report_selection(session: &mut Session, epoch: i32, rec_id: i64, deleted: bool) -> u64 {
+    let stale_epoch = if epoch == 1 { 2 } else { 1 };
+    let batches = session.client.reports().set_rows_deleted(stale_epoch, deleted, &[], &[rec_id]).unwrap();
+    let uid = batches[0].request_uid;
+    let started = Instant::now();
+    while started.elapsed() < FIRETEST_REPORT_MUTATION_TIMEOUT {
+        session.pump(PUMP_SLICE);
+        for event in session.take_report_events() {
+            match event {
+                ReportEvent::RowsChangeRejected { request_uid, current_epoch } if request_uid == uid => {
+                    assert_eq!(current_epoch, Some(epoch));
+                    println!("OK: stale report selection rejected uid={uid} deleted={deleted}");
+                    return uid;
+                }
+                ReportEvent::RowsDeleted(change) if change.request_uid == uid => {
+                    panic!("the core accepted a stale report selection uid={uid}");
+                }
+                _ => {}
+            }
+        }
+    }
+    panic!("no stale selection refusal uid={uid}");
+}
+
 fn restore_report_row_for_cleanup(report: &mut Session, epoch: i32, rec_id: i64) {
     const CLEANUP_ATTEMPTS: usize = 3;
 
@@ -7748,21 +7775,8 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
         db_path.display()
     );
 
-    // Verify a stale selection is rejected before hiding our own emulator row.
     let epoch = complete.epoch;
-    let stale_epoch = if epoch == 1 { 2 } else { 1 };
-    let stale = report_a.client.reports().delete_rows(stale_epoch, &[], &[closed_row.rec_id]).unwrap();
-    let started = Instant::now();
-    loop {
-        assert!(started.elapsed() < FIRETEST_REPORT_MUTATION_TIMEOUT, "no stale selection refusal");
-        report_a.pump(PUMP_SLICE);
-        if report_a.take_report_events().iter().any(|event| matches!(event,
-            ReportEvent::RowsChangeRejected { request_uid, current_epoch }
-                if *request_uid == stale[0].request_uid && *current_epoch == Some(epoch)
-        )) {
-            break;
-        }
-    }
+    let rejected_hide = check_stale_report_selection(&mut report_a, epoch, closed_row.rec_id, true);
     let baseline_alive =
         wait_report_alive_map(&mut report_b, &complete, FIRETEST_REPORT_SYNC_TIMEOUT);
     assert!(matches!(
@@ -7770,6 +7784,7 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
         ReportAliveMapOutcome::Snapshot
     ));
     assert_eq!(baseline_alive.is_alive(closed_row.rec_id), Some(true));
+    assert_ne!(report_b.snapshot().last_report_refusal, Some(rejected_hide), "hide refusal reached the observer");
 
     let reconnect_checkpoint = complete.checkpoint();
     report_b
@@ -7810,11 +7825,13 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
             |event| apply_report_event_to_db(&connection, &b_schema, epoch, event),
         );
         let local_after_normal_sync = report_deleted_flag(&connection, closed_row.rec_id);
+        let rejected_restore = check_stale_report_selection(&mut report_a, epoch, closed_row.rec_id, false);
         let alive_snapshot = wait_report_alive_map(
             &mut report_b,
             &reconnect_complete,
             FIRETEST_REPORT_SYNC_TIMEOUT,
         );
+        assert_ne!(report_b.snapshot().last_report_refusal, Some(rejected_restore), "restore refusal reached the observer");
         if let Some(alive) = alive_snapshot.is_alive(closed_row.rec_id) {
             set_report_deleted_flag(&connection, closed_row.rec_id, !alive);
         }
@@ -9499,17 +9516,15 @@ fn run_moonshot_strategy_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Se
         cfg.connect_timeout,
         firetest_moonshot_snapshot(b)
     );
-    a.client
-        .strategies()
-        .start()
-        .expect("MoonClient strategy start must queue");
+    let start_uid = a.client.strategies().start().expect("MoonClient strategy start must queue");
     assert!(
         pump_pair_until_sessions(
             a,
             b,
             cfg.connect_timeout,
-            "MoonShot BlackList filter line",
-            |a, _| chart_filter_lines(a, FIRETEST_MOONSHOT_MARKET)
+            "MoonShot BlackList filter line and Start acknowledgement",
+            |a, _| a.stats.lock().unwrap().last_start_stop_ack == Some(start_uid)
+                && chart_filter_lines(a, FIRETEST_MOONSHOT_MARKET)
                 .map(|lines| {
                     lines.iter().any(|line| {
                         line_mentions_firetest_moonshot(line) && line_mentions_blacklist(line)
@@ -9551,6 +9566,7 @@ fn run_moonshot_strategy_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut Se
         firetest_moonshot_snapshot(b)
     );
     let restart_uid = a.client.strategies().start().expect("strategy restart must queue");
+    assert_ne!(restart_uid, start_uid, "a repeated Start must have its own receipt");
 
     assert!(
         pump_pair_until_sessions(
@@ -10918,10 +10934,9 @@ fn fire_test_active_library_health() {
     let keys = key_info.keys;
 
     println!(
-        "FIRETEST config: profile={} path={} key={} server={}:{} transport_mode={} market={} strategy_field={} strategy_id={:?} err_emu={} high_loss_err_emu={} connect_timeout={:?} candles_timeout={:?} high_loss_timeout={:?}",
+        "FIRETEST config: profile={} path={} server={}:{} transport_mode={} market={} strategy_field={} strategy_id={:?} err_emu={} high_loss_err_emu={} connect_timeout={:?} candles_timeout={:?} high_loss_timeout={:?}",
         profile.as_str(),
         cfg.path.display(),
-        key_info.display_name,
         cfg.host,
         cfg.port,
         cfg.transport_mode.to_byte(),
@@ -10968,6 +10983,8 @@ fn fire_test_active_library_health() {
 
     let mut a = Session::connect("A", &cfg, keys, Some(seeded_strategy.clone()));
     let mut b = Session::connect("B", &cfg, keys, Some(seeded_strategy.clone()));
+    let server = a.client.server_info().expect("ready core version");
+    println!("FIRETEST core version={:?} suffix={:?}", server.server_version, server.version_suffix);
     let restore_emu_mode = if cfg.order_mode == FireOrderMode::Emulator {
         let original = request_settings_until(&mut a, cfg.connect_timeout);
         (!original.emu_mode).then_some(original)

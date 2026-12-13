@@ -1,5 +1,16 @@
 # MoonProto Tests
 
+## MoonBot 7.74 F6 full profile
+
+- Check the UTC recording boundary and timestamps of both saved strategy edits.
+- Reject hide and restore requests from a different report database. The observer
+  must receive no refusal and see the original row visibility in its alive map.
+  Match valid changes by batch UID, epoch and selection.
+- Check separate receipts for two Start commands and for Stop. Only the originator
+  should receive a receipt. Both clients verify the running state separately.
+- Keep a folder named `Empty/Child` distinct from the nested path `Empty` → `Child`
+  across a rename, deletion and cold reconnect. Also check an empty quoted folder.
+
 ## N11 Currency and Stop Confirmation Gates
 
 Full FireTest requires saved strategy-edit history and an addressed stop-loss

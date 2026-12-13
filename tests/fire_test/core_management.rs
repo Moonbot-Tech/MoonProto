@@ -222,6 +222,8 @@ fn fire_test_linux_disk() {
             .with_connect_timeout(cfg.connect_timeout),
         cfg.connect_timeout + cfg.wait,
     ).expect("Linux disk: connect");
+    let server = client.server_info().expect("Linux disk: server info");
+    println!("FIRETEST core version={:?} suffix={:?}", server.server_version, server.version_suffix);
     // A freshly started core needs two device samples to calculate busy time.
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut reported = None;

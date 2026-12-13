@@ -49,12 +49,19 @@ pub(super) fn check_saved_edits(
         return;
     }
     let history = result.unwrap().expect("core must provide saved history");
-    assert!(history.since <= MoonTime::now());
+    // A truncated coverage boundary still sorts before today, even on an empty page.
+    assert!(history.since.unix_millis() > i64::from(u32::MAX) && history.since <= MoonTime::now(),
+        "invalid strategy history coverage: {:?}", history.since);
+    for edit in &history.edits {
+        assert!(edit.at >= history.since && edit.at >= history.from && edit.at < history.until,
+            "edit {} outside the archive or requested UTC window: {:?}", edit.id, edit.at);
+    }
     let outward = history.edits.iter().position(|edit| edit.client_id != 0 && edit.changes.iter()
         .any(|change| change.field == field && change.old == original && change.new == changed))
         .expect("archive must contain the actual outbound edit");
     assert!(history.edits.iter().skip(outward + 1).any(|edit| edit.client_id != 0 && edit.changes.iter()
         .any(|change| change.field == field && change.old == changed && change.new == original)),
         "archive must preserve the reverse edit, not just the final value");
-    println!("OK: core history retains both directions for strategy={strategy_id} field={field}");
+    println!("OK: core history retains both directions for strategy={strategy_id} field={field} since_ms={} at_ms={}",
+        history.since.unix_millis(), history.edits[outward].at.unix_millis());
 }
