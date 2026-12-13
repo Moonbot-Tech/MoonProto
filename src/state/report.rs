@@ -343,24 +343,29 @@ impl ReportRecIdRange {
     }
 }
 
-/// One server-applied report soft-delete/restore operation.
-///
-/// The same value is used for outbound intent batches and inbound server echoes.
-/// An echo means the core committed the update to its report database.
+/// One batch of a report hide/restore request or its broadcast echo.
+/// Queueing a batch does not confirm it. Match echoes by request UID and epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportRowsDeleted {
+    /// UID of this batch. Other subscribers see the same UID.
+    pub request_uid: u64,
+    /// Original report database. Zero means an untagged change, never a valid write target.
+    pub epoch: i32,
     pub deleted: bool,
     pub ranges: Arc<[ReportRecIdRange]>,
     pub singles: Arc<[i64]>,
 }
 
 impl ReportRowsDeleted {
+    /// Construct an untagged change for local use.
     pub fn new(
         deleted: bool,
         ranges: impl IntoIterator<Item = ReportRecIdRange>,
         singles: impl IntoIterator<Item = i64>,
     ) -> Self {
         Self {
+            request_uid: 0,
+            epoch: 0,
             deleted,
             ranges: ranges.into_iter().collect::<Vec<_>>().into(),
             singles: singles.into_iter().collect::<Vec<_>>().into(),
@@ -371,55 +376,38 @@ impl ReportRowsDeleted {
         self.ranges.is_empty() && self.singles.is_empty()
     }
 
+    fn matches_epoch(&self, epoch: i32) -> bool {
+        self.epoch == 0 || self.epoch == epoch
+    }
+
     pub fn affects(&self, rec_id: i64) -> bool {
         self.ranges.iter().any(|range| range.contains(rec_id)) || self.singles.contains(&rec_id)
     }
 
-    pub(crate) fn wire_batches(&self) -> Vec<Self> {
-        const HEADER_AND_COUNTS_BYTES: usize = 11 + 1 + 2 + 2;
-        const RANGE_BYTES: usize = 2 * std::mem::size_of::<i64>();
-        const SINGLE_BYTES: usize = std::mem::size_of::<i64>();
-
-        if self.is_empty() {
-            return Vec::new();
-        }
+    pub(crate) fn wire_batches(
+        epoch: i32,
+        deleted: bool,
+        mut ranges: &[ReportRecIdRange],
+        mut singles: &[i64],
+    ) -> Vec<Self> {
+        use crate::commands::report::{MAX_SET_ROWS_DELETED_WIRE_BYTES, SET_ROWS_DELETED_FIXED_BYTES};
+        const IDS_PER_BATCH: usize =
+            (MAX_SET_ROWS_DELETED_WIRE_BYTES - SET_ROWS_DELETED_FIXED_BYTES) / std::mem::size_of::<i64>();
 
         let mut batches = Vec::new();
-        let mut ranges = Vec::new();
-        let mut singles = Vec::new();
-        let mut wire_bytes = HEADER_AND_COUNTS_BYTES;
-
-        let flush = |batches: &mut Vec<Self>,
-                     ranges: &mut Vec<ReportRecIdRange>,
-                     singles: &mut Vec<i64>| {
-            if ranges.is_empty() && singles.is_empty() {
-                return;
-            }
+        while !ranges.is_empty() || !singles.is_empty() {
+            let range_count = ranges.len().min(IDS_PER_BATCH / 2);
+            let single_count = singles.len().min(IDS_PER_BATCH - 2 * range_count);
             batches.push(Self {
-                deleted: self.deleted,
-                ranges: std::mem::take(ranges).into(),
-                singles: std::mem::take(singles).into(),
+                request_uid: random_nonzero_u64(),
+                epoch,
+                deleted,
+                ranges: ranges[..range_count].into(),
+                singles: singles[..single_count].into(),
             });
-        };
-
-        for range in self.ranges.iter().copied() {
-            if wire_bytes + RANGE_BYTES > crate::commands::report::MAX_SET_ROWS_DELETED_WIRE_BYTES {
-                flush(&mut batches, &mut ranges, &mut singles);
-                wire_bytes = HEADER_AND_COUNTS_BYTES;
-            }
-            ranges.push(range);
-            wire_bytes += RANGE_BYTES;
+            ranges = &ranges[range_count..];
+            singles = &singles[single_count..];
         }
-        for rec_id in self.singles.iter().copied() {
-            if wire_bytes + SINGLE_BYTES > crate::commands::report::MAX_SET_ROWS_DELETED_WIRE_BYTES
-            {
-                flush(&mut batches, &mut ranges, &mut singles);
-                wire_bytes = HEADER_AND_COUNTS_BYTES;
-            }
-            singles.push(rec_id);
-            wire_bytes += SINGLE_BYTES;
-        }
-        flush(&mut batches, &mut ranges, &mut singles);
         batches
     }
 }
@@ -618,8 +606,15 @@ pub enum ReportEvent {
     RowDelete {
         rec_id: i64,
     },
-    /// Soft-delete/restore committed by the core and broadcast to all report subscribers.
+    /// Hide/restore broadcast. Apply only to the corresponding report database.
     RowsDeleted(ReportRowsDeleted),
+    /// The core rejected this entire batch. Refresh the report and select rows again.
+    /// No response means unknown, not rejection.
+    RowsChangeRejected {
+        request_uid: u64,
+        /// None if the core could not verify its report database.
+        current_epoch: Option<i32>,
+    },
     SyncStarted {
         ticket: ReportSyncTicket,
         request: ReportSyncRequest,
@@ -1054,9 +1049,9 @@ impl ReportReplicationState {
             active.deleted_overrides.push(change.clone());
         }
         if let Some(active) = self.active_alive_map.as_mut() {
-            active
-                .overrides
-                .push(ReportAliveOverride::RowsDeleted(change.clone()));
+            if change.matches_epoch(active.request.epoch) {
+                active.overrides.push(ReportAliveOverride::RowsDeleted(change.clone()));
+            }
         }
         out.push(ReportEvent::RowsDeleted(change));
     }
@@ -1207,7 +1202,7 @@ impl ReportReplicationState {
                     .deleted_overrides
                     .iter()
                     .rev()
-                    .find(|change| change.affects(row.rec_id))
+                    .find(|change| change.matches_epoch(wire.epoch) && change.affects(row.rec_id))
                 {
                     row.set_integer(deleted_field.index, if change.deleted { 1 } else { 0 });
                 }
@@ -1509,9 +1504,7 @@ mod tests {
             .map(|index| ReportRecIdRange::new(index * 10, index * 10 + 9))
             .collect::<Vec<_>>();
         let singles = (1_000..1_180).collect::<Vec<_>>();
-        let change = ReportRowsDeleted::new(true, ranges.iter().copied(), singles.iter().copied());
-
-        let batches = change.wire_batches();
+        let batches = ReportRowsDeleted::wire_batches(-73, true, &ranges, &singles);
         assert!(batches.len() > 1);
         assert_eq!(
             batches
@@ -1529,13 +1522,11 @@ mod tests {
         );
         for batch in &batches {
             assert!(
-                crate::commands::report::build_set_rows_deleted(1, batch).len()
+                crate::commands::report::build_set_rows_deleted(batch).len()
                     <= crate::commands::report::MAX_SET_ROWS_DELETED_WIRE_BYTES
             );
         }
-        assert!(ReportRowsDeleted::new(false, [], [])
-            .wire_batches()
-            .is_empty());
+        assert!(ReportRowsDeleted::wire_batches(-73, false, &[], &[]).is_empty());
     }
 
     #[test]
@@ -1732,6 +1723,8 @@ mod tests {
         let mut out = Vec::new();
         let mut controls = Vec::new();
 
+        // The same row number in another database must not affect this map.
+        state.apply_rows_deleted(ReportRowsDeleted::wire_batches(-73, true, &[], &[1]).remove(0), &mut out);
         state.apply_rows_deleted(
             ReportRowsDeleted::new(true, [ReportRecIdRange::new(9, 16)], [2]),
             &mut out,
@@ -2007,9 +2000,11 @@ mod tests {
         let request_uid = state.begin_sync(ticket, ReportSyncRequest::resume(5), None, &mut out);
         out.clear();
 
-        let change = ReportRowsDeleted::new(true, [], [7]);
+        let change = ReportRowsDeleted::wire_batches(123, true, &[], &[7]).remove(0);
         state.apply_rows_deleted(change.clone(), &mut out);
         assert_eq!(out, [ReportEvent::RowsDeleted(change)]);
+        // An older database's delayed restore can arrive before the first page identifies this one.
+        state.apply_rows_deleted(ReportRowsDeleted::wire_batches(-73, false, &[], &[7]).remove(0), &mut out);
         out.clear();
 
         assert!(state.apply_sync_page(

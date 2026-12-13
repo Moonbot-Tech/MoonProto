@@ -53,13 +53,27 @@ impl EventDispatcher {
                 }
             }
             Some(TradeCommand::ReportSetRowsDeleted(report)) => {
-                let change = crate::state::ReportRowsDeleted::new(
+                if report.header.ver == crate::commands::report::SET_ROWS_DELETED_VERSION {
+                    // Only an empty, addressed refusal comes back at the request version.
+                    if !report.deleted && report.ranges.is_empty() && report.singles.is_empty() {
+                        out.push(Event::Report(crate::ReportEvent::RowsChangeRejected {
+                            request_uid: report.header.uid,
+                            current_epoch: (report.epoch != 0).then_some(report.epoch),
+                        }));
+                    } else {
+                        Self::push_parse_failed(out, Command::Order, payload);
+                    }
+                    return;
+                }
+                let mut change = crate::state::ReportRowsDeleted::new(
                     report.deleted,
                     report.ranges.into_iter().map(|(from_rec_id, to_rec_id)| {
                         crate::state::ReportRecIdRange::new(from_rec_id, to_rec_id)
                     }),
                     report.singles,
                 );
+                change.request_uid = report.header.uid;
+                change.epoch = report.epoch;
                 let mut events = Vec::new();
                 self.reports.apply_rows_deleted(change, &mut events);
                 out.extend(events.into_iter().map(Event::Report));
@@ -197,12 +211,15 @@ mod tests {
 
     #[test]
     fn set_rows_deleted_packet_becomes_a_typed_report_event() {
-        let expected = ReportRowsDeleted::new(
+        let mut expected = ReportRowsDeleted::new(
             true,
             [ReportRecIdRange::new(10, 20), ReportRecIdRange::new(90, 80)],
             [30, 40],
         );
-        let payload = crate::commands::report::build_set_rows_deleted(77, &expected);
+        expected.request_uid = 77;
+        expected.epoch = -73;
+        let mut payload = crate::commands::report::build_set_rows_deleted(&expected);
+        payload[1] = 4; // The core broadcasts applied changes at version 4.
         let mut dispatcher = EventDispatcher::new();
         let mut out = Vec::new();
 
@@ -214,6 +231,44 @@ mod tests {
             }
             other => panic!("unexpected events: {other:?}"),
         }
+    }
+
+    #[test]
+    fn report_refusals_are_addressed_and_never_apply_as_restores() {
+        let mut dispatcher = EventDispatcher::new();
+        let mut out = Vec::new();
+        for epoch in [0i32, -73] {
+            let mut refusal = vec![48, 5, 0];
+            refusal.extend_from_slice(&77u64.to_le_bytes());
+            refusal.extend_from_slice(&[0; 5]);
+            refusal.extend_from_slice(&epoch.to_le_bytes());
+            for cut in 1..=4 {
+                dispatcher.client_new_data_order(&refusal[..refusal.len() - cut], 0, &mut out);
+                assert!(matches!(out.as_slice(), [Event::ParseFailed { .. }]));
+                out.clear();
+            }
+            dispatcher.client_new_data_order(&refusal, 0, &mut out);
+            assert!(matches!(out.as_slice(), [Event::Report(ReportEvent::RowsChangeRejected {
+                request_uid: 77, current_epoch,
+            })] if *current_epoch == (epoch != 0).then_some(epoch)));
+            out.clear();
+        }
+    }
+
+    #[test]
+    fn report_request_is_not_an_echo_and_legacy_broadcasts_are_untagged() {
+        let mut dispatcher = EventDispatcher::new();
+        let mut out = Vec::new();
+        let batches = ReportRowsDeleted::wire_batches(19, false, &[], &[123]);
+        let mut packet = crate::commands::report::build_set_rows_deleted(&batches[0]);
+        dispatcher.client_new_data_order(&packet, 0, &mut out);
+        assert!(matches!(out.as_slice(), [Event::ParseFailed { .. }]));
+        out.clear();
+        packet[1] = 4;
+        packet.truncate(packet.len() - 4);
+        dispatcher.client_new_data_order(&packet, 0, &mut out);
+        assert!(matches!(out.as_slice(), [Event::Report(ReportEvent::RowsDeleted(change))]
+            if change.epoch == 0 && !change.deleted && change.affects(123)));
     }
 
     #[test]

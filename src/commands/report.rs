@@ -12,12 +12,14 @@ pub(crate) const CMD_SCHEMA: u8 = 38;
 pub(crate) const CMD_SYNC_PAGE: u8 = 39;
 pub(crate) const CMD_CHECK_ROWS_REQUEST: u8 = 40;
 pub(crate) const CMD_SET_ROWS_DELETED: u8 = 48;
+pub(crate) const SET_ROWS_DELETED_VERSION: u16 = 5;
 pub(crate) const CMD_ALIVE_MAP_REQUEST: u8 = 49;
 pub(crate) const CMD_ALIVE_MAP: u8 = 50;
 pub(crate) const CMD_TRACE_REQUEST: u8 = 51;
 pub(crate) const CMD_TRACE: u8 = 52;
 pub(crate) const MAX_CHECK_ROW_IDS: usize = 100;
 pub(crate) const MAX_SET_ROWS_DELETED_WIRE_BYTES: usize = 1000;
+pub(crate) const SET_ROWS_DELETED_FIXED_BYTES: usize = 11 + 1 + 2 + 2 + 4;
 
 #[derive(Debug, Clone)]
 pub struct RepRowUpsert {
@@ -148,9 +150,8 @@ impl RepCheckRowsRequest {
 
 #[derive(Debug, Clone)]
 pub struct RepSetRowsDeleted {
-    #[allow(dead_code)]
-    // Parsed as part of the complete wire envelope; the mutation is idempotent.
     pub(crate) header: BaseCommandHeader,
+    pub(crate) epoch: i32,
     pub(crate) deleted: bool,
     pub(crate) ranges: Vec<(i64, i64)>,
     pub(crate) singles: Vec<i64>,
@@ -231,13 +232,14 @@ impl RepSetRowsDeleted {
         for _ in 0..single_count {
             singles.push(read_i64(r, &mut pos)?);
         }
+        // Older broadcasts have no epoch. A guarded command requires the entire signed field.
+        let epoch = if pos == r.len() && header.ver < SET_ROWS_DELETED_VERSION {
+            0
+        } else {
+            super::strict_read::read_i32(r, &mut pos)?
+        };
         *r = &r[pos..];
-        Some(Self {
-            header,
-            deleted,
-            ranges,
-            singles,
-        })
+        Some(Self { header, epoch, deleted, ranges, singles })
     }
 }
 
@@ -285,17 +287,20 @@ pub(crate) fn build_check_rows_request(uid: u64, rec_ids: &[i64]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn build_set_rows_deleted(
-    uid: u64,
-    change: &crate::state::ReportRowsDeleted,
-) -> Vec<u8> {
+pub(crate) fn build_set_rows_deleted(change: &crate::state::ReportRowsDeleted) -> Vec<u8> {
     debug_assert!(change.ranges.len() <= u16::MAX as usize);
     debug_assert!(change.singles.len() <= u16::MAX as usize);
     let mut out = Vec::with_capacity(
-        16 + change.ranges.len() * 2 * std::mem::size_of::<i64>()
+        SET_ROWS_DELETED_FIXED_BYTES + change.ranges.len() * 2 * std::mem::size_of::<i64>()
             + change.singles.len() * std::mem::size_of::<i64>(),
     );
-    write_base_command_header(&mut out, CMD_SET_ROWS_DELETED, uid);
+    // A core that cannot verify the epoch must skip the request, not ignore the tail.
+    BaseCommandHeader {
+        cmd_id: CMD_SET_ROWS_DELETED,
+        ver: SET_ROWS_DELETED_VERSION,
+        uid: change.request_uid,
+    }
+    .write(&mut out);
     out.push(u8::from(change.deleted));
     out.extend_from_slice(&(change.ranges.len() as u16).to_le_bytes());
     for range in change.ranges.iter() {
@@ -306,6 +311,7 @@ pub(crate) fn build_set_rows_deleted(
     for rec_id in change.singles.iter() {
         out.extend_from_slice(&rec_id.to_le_bytes());
     }
+    out.extend_from_slice(&change.epoch.to_le_bytes());
     out
 }
 
@@ -446,21 +452,18 @@ mod tests {
         }
         assert_eq!(check, expected);
 
-        let change = crate::state::ReportRowsDeleted::new(
-            true,
-            [crate::state::ReportRecIdRange::new(10, 20)],
-            [30, 40],
+        let mut change = crate::state::ReportRowsDeleted::new(
+            true, [crate::state::ReportRecIdRange::new(10, 12)], [123],
         );
-        let set_deleted = build_set_rows_deleted(0x4142_4344_4546_4748, &change);
-        let mut expected = header(CMD_SET_ROWS_DELETED, 0x4142_4344_4546_4748);
-        expected.push(1);
-        expected.extend_from_slice(&1u16.to_le_bytes());
-        expected.extend_from_slice(&10i64.to_le_bytes());
-        expected.extend_from_slice(&20i64.to_le_bytes());
-        expected.extend_from_slice(&2u16.to_le_bytes());
-        expected.extend_from_slice(&30i64.to_le_bytes());
-        expected.extend_from_slice(&40i64.to_le_bytes());
-        assert_eq!(set_deleted, expected);
+        change.request_uid = 0x4142_4344_4546_4748;
+        change.epoch = -73;
+        let set_deleted = build_set_rows_deleted(&change);
+        // Delphi AccountReportContract.CheckDeleteWire, with a fixed header UID.
+        assert_eq!(set_deleted, [
+            48, 5, 0, 0x48, 0x47, 0x46, 0x45, 0x44, 0x43, 0x42, 0x41, 1, 1, 0,
+            10, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+            123, 0, 0, 0, 0, 0, 0, 0, 0xb7, 0xff, 0xff, 0xff,
+        ]);
 
         let request = crate::state::ReportAliveMapRequest {
             epoch: 17,
@@ -527,15 +530,18 @@ mod tests {
         assert_eq!(check.rec_ids, [7, 8, 9]);
         assert!(input.is_empty());
 
-        let change = crate::state::ReportRowsDeleted::new(
+        let mut change = crate::state::ReportRowsDeleted::new(
             false,
             [crate::state::ReportRecIdRange::new(90, 80)],
             [70],
         );
-        let set_deleted_raw = build_set_rows_deleted(uid, &change);
+        change.request_uid = uid;
+        change.epoch = i32::MIN;
+        let set_deleted_raw = build_set_rows_deleted(&change);
         let mut input = set_deleted_raw.as_slice();
         let set_deleted = RepSetRowsDeleted::read(&mut input).unwrap();
         assert_eq!(set_deleted.header.uid, uid);
+        assert_eq!(set_deleted.epoch, i32::MIN);
         assert!(!set_deleted.deleted);
         assert_eq!(set_deleted.ranges, [(90, 80)]);
         assert_eq!(set_deleted.singles, [70]);

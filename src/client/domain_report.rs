@@ -190,14 +190,7 @@ impl Client {
         &self,
         change: &crate::state::ReportRowsDeleted,
     ) -> bool {
-        if change.is_empty() {
-            return false;
-        }
-        let payload = crate::commands::report::build_set_rows_deleted(
-            Self::next_report_request_uid(),
-            change,
-        );
-        self.send_trade(payload)
+        self.send_trade(crate::commands::report::build_set_rows_deleted(change))
     }
 
     pub(crate) fn send_report_alive_map_at(

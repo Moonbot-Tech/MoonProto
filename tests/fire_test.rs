@@ -3652,9 +3652,12 @@ fn record_event(
                 ReportEvent::RowDelete { rec_id } => {
                     format!("Report RowDelete rec_id={rec_id}")
                 }
+                ReportEvent::RowsChangeRejected { request_uid, current_epoch } => {
+                    format!("Report RowsChangeRejected uid={request_uid} current_epoch={current_epoch:?}")
+                }
                 ReportEvent::RowsDeleted(change) => format!(
-                    "Report RowsDeleted deleted={} ranges={} singles={}",
-                    change.deleted,
+                    "Report RowsDeleted uid={} epoch={} deleted={} ranges={} singles={}",
+                    change.request_uid, change.epoch, change.deleted,
                     change.ranges.len(),
                     change.singles.len()
                 ),
@@ -7351,20 +7354,17 @@ fn wait_report_alive_map(
     )
 }
 
-fn restore_report_row_for_cleanup(report: &mut Session, rec_id: i64) {
+fn restore_report_row_for_cleanup(report: &mut Session, epoch: i32, rec_id: i64) {
     const CLEANUP_ATTEMPTS: usize = 3;
 
     for attempt in 1..=CLEANUP_ATTEMPTS {
         report.take_report_events();
-        report
-            .client
-            .reports()
-            .restore_rows(&[], &[rec_id])
+        let batches = report.client.reports()
+            .restore_rows(epoch, &[], &[rec_id])
             .expect("report cleanup restore must queue");
         if wait_report_rows_deleted_echo_one(
             report,
-            rec_id,
-            false,
+            &batches[0],
             FIRETEST_REPORT_MUTATION_TIMEOUT,
         ) {
             println!(
@@ -7447,6 +7447,7 @@ fn apply_report_row_to_db(
 fn apply_report_event_to_db(
     connection: &rusqlite::Connection,
     schema: &ReportSchema,
+    epoch: i32,
     event: &ReportEvent,
 ) {
     match event {
@@ -7465,7 +7466,7 @@ fn apply_report_event_to_db(
                     panic!("FireTest report DB: delete rec_id={rec_id} failed: {err}")
                 });
         }
-        ReportEvent::RowsDeleted(change) => {
+        ReportEvent::RowsDeleted(change) if change.epoch == epoch => {
             let deleted = if change.deleted { 1i64 } else { 0i64 };
             let table = quote_sqlite_identifier(FIRETEST_REPORT_TABLE);
             let rec_id = quote_sqlite_identifier("newRecID");
@@ -7662,9 +7663,10 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
                     "ReportDB-B schema must match ReportDB-A schema"
                 );
             }
-            apply_report_event_to_db(&connection, &b_schema, event);
+            apply_report_event_to_db(&connection, &b_schema, baseline.epoch, event);
         },
     );
+    assert_eq!(complete.epoch, baseline.epoch, "the report database changed during the test");
     assert!(complete.next_from_rec_id >= offline_from_rec_id);
 
     let sql = format!(
@@ -7740,6 +7742,21 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
         db_path.display()
     );
 
+    // Verify a stale selection is rejected before hiding our own emulator row.
+    let epoch = complete.epoch;
+    let stale_epoch = if epoch == 1 { 2 } else { 1 };
+    let stale = report_a.client.reports().delete_rows(stale_epoch, &[], &[closed_row.rec_id]).unwrap();
+    let started = Instant::now();
+    loop {
+        assert!(started.elapsed() < FIRETEST_REPORT_MUTATION_TIMEOUT, "no stale selection refusal");
+        report_a.pump(PUMP_SLICE);
+        if report_a.take_report_events().iter().any(|event| matches!(event,
+            ReportEvent::RowsChangeRejected { request_uid, current_epoch }
+                if *request_uid == stale[0].request_uid && *current_epoch == Some(epoch)
+        )) {
+            break;
+        }
+    }
     let baseline_alive =
         wait_report_alive_map(&mut report_b, &complete, FIRETEST_REPORT_SYNC_TIMEOUT);
     assert!(matches!(
@@ -7764,13 +7781,12 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
         let delete_batches = report_a
             .client
             .reports()
-            .delete_rows(&[], &[closed_row.rec_id])
+            .delete_rows(epoch, &[], &[closed_row.rec_id])
             .expect("MoonReports::delete_rows must queue");
-        assert_eq!(delete_batches, 1);
+        assert_eq!(delete_batches.len(), 1);
         let delete_a = wait_report_rows_deleted_echo_one(
             &mut report_a,
-            closed_row.rec_id,
-            true,
+            &delete_batches[0],
             FIRETEST_REPORT_MUTATION_TIMEOUT,
         );
         let local_before_reconnect = report_deleted_flag(&connection, closed_row.rec_id);
@@ -7785,7 +7801,7 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
             &mut report_b,
             reconnect_checkpoint,
             FIRETEST_REPORT_SYNC_TIMEOUT,
-            |event| apply_report_event_to_db(&connection, &b_schema, event),
+            |event| apply_report_event_to_db(&connection, &b_schema, epoch, event),
         );
         let local_after_normal_sync = report_deleted_flag(&connection, closed_row.rec_id);
         let alive_snapshot = wait_report_alive_map(
@@ -7820,7 +7836,7 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
     ) = match deleted_phase {
         Ok(result) => result,
         Err(payload) => {
-            restore_report_row_for_cleanup(&mut report_a, closed_row.rec_id);
+            restore_report_row_for_cleanup(&mut report_a, epoch, closed_row.rec_id);
             std::panic::resume_unwind(payload);
         }
     };
@@ -7828,20 +7844,19 @@ fn run_report_database_gate(cfg: &FireConfig, keys: ImportedKeys, pump_peer: &mu
     let restore_batches = report_a
         .client
         .reports()
-        .restore_rows(&[], &[closed_row.rec_id])
+        .restore_rows(epoch, &[], &[closed_row.rec_id])
         .expect("MoonReports::restore_rows must queue");
-    assert_eq!(restore_batches, 1);
+    assert_eq!(restore_batches.len(), 1);
     let (restore_a, restore_b) = wait_report_rows_deleted_echo(
         &mut report_a,
         &mut report_b,
         &connection,
         &b_schema,
-        closed_row.rec_id,
-        false,
+        &restore_batches[0],
         FIRETEST_REPORT_MUTATION_TIMEOUT,
     );
     if !restore_a && !restore_b {
-        restore_report_row_for_cleanup(&mut report_a, closed_row.rec_id);
+        restore_report_row_for_cleanup(&mut report_a, epoch, closed_row.rec_id);
     }
     assert!(
         restore_a || restore_b,
@@ -8001,8 +8016,7 @@ fn wait_report_rows_deleted_echo(
     report_b: &mut Session,
     connection: &rusqlite::Connection,
     schema: &ReportSchema,
-    rec_id: i64,
-    deleted: bool,
+    expected: &moonproto::ReportRowsDeleted,
     timeout: Duration,
 ) -> (bool, bool) {
     let started = Instant::now();
@@ -8012,19 +8026,11 @@ fn wait_report_rows_deleted_echo(
         report_a.pump(PUMP_SLICE);
         report_b.pump(PUMP_SLICE);
         for event in report_a.take_report_events() {
-            if let ReportEvent::RowsDeleted(change) = event {
-                if change.deleted == deleted && change.affects(rec_id) {
-                    seen_a = true;
-                }
-            }
+            seen_a |= report_echo_matches(&event, expected);
         }
         for event in report_b.take_report_events() {
-            apply_report_event_to_db(connection, schema, &event);
-            if let ReportEvent::RowsDeleted(change) = event {
-                if change.deleted == deleted && change.affects(rec_id) {
-                    seen_b = true;
-                }
-            }
+            apply_report_event_to_db(connection, schema, expected.epoch, &event);
+            seen_b |= report_echo_matches(&event, expected);
         }
         if seen_a && seen_b {
             break;
@@ -8064,18 +8070,25 @@ fn set_report_deleted_flag(connection: &rusqlite::Connection, rec_id: i64, delet
         });
 }
 
+fn report_echo_matches(event: &ReportEvent, expected: &moonproto::ReportRowsDeleted) -> bool {
+    match event {
+        ReportEvent::RowsDeleted(change) => change == expected,
+        ReportEvent::RowsChangeRejected { request_uid, current_epoch } if *request_uid == expected.request_uid => {
+            panic!("report mutation {request_uid} rejected, current epoch {current_epoch:?}");
+        }
+        _ => false,
+    }
+}
+
 fn wait_report_rows_deleted_echo_one(
     session: &mut Session,
-    rec_id: i64,
-    deleted: bool,
+    expected: &moonproto::ReportRowsDeleted,
     timeout: Duration,
 ) -> bool {
     let started = Instant::now();
     while started.elapsed() < timeout {
         session.pump(PUMP_SLICE);
-        if session.take_report_events().into_iter().any(|event| {
-            matches!(event, ReportEvent::RowsDeleted(change) if change.deleted == deleted && change.affects(rec_id))
-        }) {
+        if session.take_report_events().iter().any(|event| report_echo_matches(event, expected)) {
             return true;
         }
     }

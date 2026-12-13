@@ -300,7 +300,8 @@ the retained `Orders` model. New report databases should not consume it.
 
 `ReportEvent` is the typed, resumable report-database replication domain. It
 delivers the append-only schema, one transaction-sized catch-up page at a time,
-typed live row upserts/deletes, open-row reconciliation, and compact offline
+typed live row upserts/deletes, hide/restore broadcasts and per-batch refusals,
+open-row reconciliation, and compact offline
 reconciliation of older row visibility. The application must commit each
 `SyncPage` and call `MoonReports::page_applied` before the next page can be
 requested. See `reports.md` for checkpoint, transaction, retry, and hard-reconnect

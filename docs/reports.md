@@ -51,7 +51,13 @@ match event {
         delete_local_row(rec_id)?;
     }
     moonproto::Event::Report(moonproto::ReportEvent::RowsDeleted(change)) => {
-        set_local_deleted_flag(&change)?;
+        if change.epoch == local_report_epoch()? {
+            set_local_deleted_flag(&change)?;
+            confirm_if_pending(change.request_uid);
+        }
+    }
+    moonproto::Event::Report(moonproto::ReportEvent::RowsChangeRejected { request_uid, current_epoch }) => {
+        reject_pending_batch(request_uid, current_epoch);
     }
     moonproto::Event::Report(moonproto::ReportEvent::SyncComplete(done)) => {
         // Catch-up is durable, but offline delete/retention state is reconciled next.
@@ -123,40 +129,50 @@ valid instead of being invalidated by the retry itself.
 
 ## Soft-Delete And Restore
 
-Report rows are hidden by setting their `deleted` column; this does not
-physically remove them. Address rows by inclusive `newRecID` ranges and/or
-individual IDs:
+MoonBot 7.74 F6 checks the database that issued the selected row numbers.
+When the user selects rows, keep their **database epoch** together with their
+IDs. Use the epoch of the local replica that produced the selection
+(`ReportSyncPage::epoch` or the saved checkpoint). A negative epoch is valid.
+Zero cannot authorize a change.
 
 ```rust
 use moonproto::ReportRecIdRange;
 
 let batches = client.reports().delete_rows(
+    selection.epoch,
     &[ReportRecIdRange::new(first_rec_id, last_rec_id)],
     &selected_rec_ids,
 )?;
+for batch in batches.iter() {
+    pending.insert(batch.request_uid, batch.clone());
+}
 ```
 
-`restore_rows` performs the same operation with `deleted=0`. Active Lib splits
-large selections into Sliced commands near 1 KiB and returns the number
-of non-empty batches. An empty selection returns zero and sends nothing.
-Reversed ranges are preserved and select no rows, matching the core's SQL
-`BETWEEN` semantics.
+`restore_rows(epoch, ranges, singles)` clears the same flag.
+`set_rows_deleted(epoch, deleted, ranges, singles)` handles both operations.
+All three methods now return the queued batches instead of a count.
+Use `batches.len()` for the count. An empty selection sends nothing.
+Ranges include both endpoints. Reversed ranges select no rows.
 
-After committing a batch to its report database, the core broadcasts
-`ReportEvent::RowsDeleted` to every report subscriber, including the sender.
-Apply that event as the equivalent local SQLite `UPDATE`; rows absent from the
-local replica are a no-op. One echo is expected per batch and may lag by about
-three seconds plus transport time. If an echo does not arrive, the same
-idempotent operation can be sent again. An older core without this operation
-does not echo it.
+Each batch carries the original epoch and a separate UID. Large selections can
+partially succeed. Handle each batch independently.
 
-`set_rows_deleted(...)` is the shared primitive behind `delete_rows(...)` and
-`restore_rows(...)`; normal UI code should prefer the named operations.
+- **Broadcast** — `RowsDeleted(change)` reaches all report subscribers.
+  Apply it to the matching replica even when another client made the change.
+  Only a matching `request_uid` and `epoch` confirm your batch. An untagged
+  broadcast (`epoch == 0`) cannot confirm a guarded request.
+- **Rejected** — `RowsChangeRejected { request_uid, current_epoch }` reaches
+  only the requester. No rows in that batch changed. `None` means the core
+  could not verify the database. If it changed, refresh the report and ask the
+  user to select again. Never attach a new epoch to previously selected IDs.
+- **No matching reply by your deadline** — the outcome is unknown. Reconcile
+  the replica before deciding what remains to be done. Do not replay the
+  command automatically or fall back to a request without an epoch.
 
-Feed all `ReportEvent` values through one serialized database writer in delivery
-order. During catch-up, Active Lib also overlays committed soft-delete echoes on
-older rows from later sync pages. Rows already delivered to the application are
-kept correct by applying the event before subsequent queued report work.
+Update both the core and the client for these actions. Report reading remains
+available independently. Feed events through one serialized database writer.
+Active Lib overlays tagged changes only on sync pages and alive maps from the
+same database.
 
 The application can hide `deleted=1` rows by default and offer an explicit
 "show deleted" view. Per-row physical removals reported live arrive as

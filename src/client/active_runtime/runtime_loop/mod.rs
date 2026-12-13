@@ -1517,33 +1517,39 @@ mod tests {
     }
 
     #[test]
-    fn runtime_report_set_rows_deleted_uses_the_sliced_trade_path() {
+    fn report_changes_keep_the_selected_epoch_and_uid_in_every_sliced_batch() {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();
         let mut pending = RuntimePending::default();
-        let change = crate::state::ReportRowsDeleted::new(
-            true,
-            [crate::state::ReportRecIdRange::new(10, 20)],
-            [30, 40],
-        );
+        let (tx, rx) = runtime_channel();
+        let reports = super::super::handles::MoonReports { tx };
+        assert!(reports.delete_rows(0, &[], &[123]).is_err());
+        assert!(reports.restore_rows(-73, &[], &[]).unwrap().is_empty());
+        assert!(rx.try_recv().is_err());
 
-        assert!(!handle_command(
-            &mut client,
-            &mut dispatcher,
-            RuntimeCommand::ReportSetRowsDeleted(vec![change].into()),
-            &mut pending,
-        ));
-
+        let ids: Vec<_> = (1..=123).collect();
+        let hide = reports.delete_rows(-73, &[], &ids).unwrap();
+        let restore = reports.restore_rows(19, &[], &[123]).unwrap();
+        assert_eq!(hide.len(), 2);
+        assert_eq!(restore.len(), 1);
+        assert_ne!(hide[0].request_uid, hide[1].request_uid);
+        while let Ok(command) = rx.try_recv() {
+            assert!(!handle_command(&mut client, &mut dispatcher, command, &mut pending));
+        }
         let (sliced, high, low) = client.take_send_queues_for_test();
         assert!(high.is_empty() && low.is_empty());
-        assert_eq!(sliced.len(), 1);
-        match TradeCommand::parse(&sliced[0].data).expect("valid report mutation") {
-            TradeCommand::ReportSetRowsDeleted(command) => {
-                assert!(command.deleted);
-                assert_eq!(command.ranges, [(10, 20)]);
-                assert_eq!(command.singles, [30, 40]);
-            }
-            other => panic!("unexpected trade command: {other:?}"),
+        assert_eq!(sliced.len(), 3);
+        for (wire, batch) in sliced.iter().zip(hide.iter().chain(restore.iter())) {
+            let TradeCommand::ReportSetRowsDeleted(command) = TradeCommand::parse(&wire.data).unwrap() else {
+                panic!("not a report mutation");
+            };
+            assert_eq!(command.header.ver, 5);
+            assert_ne!(batch.request_uid, 0);
+            assert_eq!(command.header.uid, batch.request_uid);
+            assert_eq!(command.epoch, if batch.deleted { -73 } else { 19 });
+            assert_eq!(command.epoch, batch.epoch);
+            assert_eq!(command.deleted, batch.deleted);
+            assert_eq!(command.singles, batch.singles.as_ref());
         }
     }
 

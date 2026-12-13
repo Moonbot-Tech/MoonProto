@@ -5,7 +5,7 @@ use crate::commands::registry::CURRENT_PROTO_CMD_VER;
 use crate::commands::report::{
     CMD_ALIVE_MAP, CMD_ALIVE_MAP_REQUEST, CMD_CHECK_ROWS_REQUEST, CMD_ROW_DELETE, CMD_ROW_UPSERT,
     CMD_SCHEMA, CMD_SCHEMA_REQUEST, CMD_SET_ROWS_DELETED, CMD_SYNC_PAGE, CMD_SYNC_REQUEST,
-    CMD_TRACE, CMD_TRACE_REQUEST,
+    CMD_TRACE, CMD_TRACE_REQUEST, SET_ROWS_DELETED_VERSION,
 };
 use std::convert::TryInto;
 
@@ -86,7 +86,7 @@ impl TradeCommand {
         let cmd_id = input[0];
         let ver = u16::from_le_bytes([input[1], input[2]]);
         let uid = u64::from_le_bytes(input[3..11].try_into().unwrap());
-        if ver > CURRENT_PROTO_CMD_VER {
+        if ver > CURRENT_PROTO_CMD_VER && !(cmd_id == CMD_SET_ROWS_DELETED && ver == SET_ROWS_DELETED_VERSION) {
             *input = &[];
             return Some(Self::Unknown { cmd_id, uid });
         }

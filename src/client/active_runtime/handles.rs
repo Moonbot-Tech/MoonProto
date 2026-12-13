@@ -6,7 +6,7 @@ use super::{
     NewOrderTicket, OrderActionTicket, OrderSide, OrderTarget, PendingOrderParams, SellOrderParams, SplitOrderParams,
     TradesStreamMode, VStopParams,
 };
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use crate::commands::engine_api::EngineMethod;
 
 /// Order intent handle.
@@ -164,50 +164,47 @@ impl MoonReports {
             .map_err(|_| MoonClientError::RuntimeStopped)
     }
 
-    /// Set or clear the report `deleted` flag and return the number of queued batches.
-    ///
-    /// The runtime keeps each Sliced command near 1 KiB. The core echoes
-    /// every non-empty committed batch as [`crate::ReportEvent::RowsDeleted`]
-    /// to all report subscribers, including this client. A zero return means the
-    /// selection was empty, so no packet or echo exists.
+    /// Queue hide/restore batches for the database where the user selected the rows (MoonBot 7.74 F6).
+    /// Keep the original epoch from the selection, even if the report has since refreshed.
+    /// Each returned batch has a separate UID. An empty selection sends nothing.
+    /// Match [`crate::ReportEvent::RowsDeleted`] by UID and epoch, or
+    /// [`crate::ReportEvent::RowsChangeRejected`] by UID. Silence leaves the outcome unknown.
     pub fn set_rows_deleted(
         &self,
+        epoch: i32,
         deleted: bool,
         ranges: &[crate::state::ReportRecIdRange],
         singles: &[i64],
-    ) -> Result<usize, MoonClientError> {
-        let change = crate::state::ReportRowsDeleted::new(
-            deleted,
-            ranges.iter().copied(),
-            singles.iter().copied(),
-        );
-        let batches = change.wire_batches();
-        let batch_count = batches.len();
-        if batch_count == 0 {
-            return Ok(0);
+    ) -> Result<Arc<[crate::ReportRowsDeleted]>, MoonClientError> {
+        if epoch == 0 {
+            return Err(MoonClientError::StateUnavailable("the selected report rows have no database epoch"));
         }
-        self.tx
-            .send(RuntimeCommand::ReportSetRowsDeleted(batches.into()))
-            .map_err(|_| MoonClientError::RuntimeStopped)?;
-        Ok(batch_count)
+        let batches: Arc<[_]> = crate::ReportRowsDeleted::wire_batches(epoch, deleted, ranges, singles).into();
+        if !batches.is_empty() {
+            self.tx.send(RuntimeCommand::ReportSetRowsDeleted(batches.clone()))
+                .map_err(|_| MoonClientError::RuntimeStopped)?;
+        }
+        Ok(batches)
     }
 
-    /// Soft-delete report rows. This never physically deletes database rows.
+    /// Hide rows selected in `epoch`. See [`Self::set_rows_deleted`] for results.
     pub fn delete_rows(
         &self,
+        epoch: i32,
         ranges: &[crate::state::ReportRecIdRange],
         singles: &[i64],
-    ) -> Result<usize, MoonClientError> {
-        self.set_rows_deleted(true, ranges, singles)
+    ) -> Result<Arc<[crate::ReportRowsDeleted]>, MoonClientError> {
+        self.set_rows_deleted(epoch, true, ranges, singles)
     }
 
-    /// Restore report rows previously hidden by the soft-delete flag.
+    /// Restore rows selected in `epoch`. See [`Self::set_rows_deleted`] for results.
     pub fn restore_rows(
         &self,
+        epoch: i32,
         ranges: &[crate::state::ReportRecIdRange],
         singles: &[i64],
-    ) -> Result<usize, MoonClientError> {
-        self.set_rows_deleted(false, ranges, singles)
+    ) -> Result<Arc<[crate::ReportRowsDeleted]>, MoonClientError> {
+        self.set_rows_deleted(epoch, false, ranges, singles)
     }
 }
 
