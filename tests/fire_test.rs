@@ -8577,12 +8577,14 @@ fn run_strategy_folder_sync_gate(
     let id = rand::random::<u64>();
     let prefix = format!("FireTestFolders-{id}");
     let old = format!("{prefix}/Old");
-    let new = format!("{prefix}/New");
-    let empty = format!("{prefix}/Empty/Child");
+    // The occupied literal name must survive removal of the nested empty folder.
+    let new = moonproto::join_strategy_path([prefix.as_str(), "Empty/Child"]).unwrap();
+    let empty = moonproto::join_strategy_path([prefix.as_str(), "Empty", "Child"]).unwrap();
+    let quoted = moonproto::join_strategy_path([prefix.as_str(), "EMA / ORGANIC", "A\"B"]).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let order_before = a.state_snapshot().strats().last_modified();
         let mut paths = strategy_folder_paths(a);
-        paths.extend([old.clone(), empty.clone()]);
+        paths.extend([old.clone(), empty.clone(), quoted.clone()]);
         a.client.strategies().sync_local_folders(paths).unwrap();
         assert!(pump_pair_until_sessions(
             a,
@@ -8592,7 +8594,7 @@ fn run_strategy_folder_sync_gate(
             |a, b| {
                 [a, b].iter().all(|s| {
                     let paths = strategy_folder_paths(s);
-                    paths.contains(&old) && paths.contains(&empty)
+                    paths.contains(&old) && paths.contains(&empty) && paths.contains(&quoted)
                 })
             }
         ));
@@ -8649,7 +8651,7 @@ fn run_strategy_folder_sync_gate(
             "cold folder recovery",
             |_, c| {
                 let paths = strategy_folder_paths(c);
-                paths.contains(&new) && paths.contains(&empty) && !paths.contains(&old)
+                paths.contains(&new) && paths.contains(&empty) && paths.contains(&quoted) && !paths.contains(&old)
             }
         ));
         c.client.disconnect().unwrap();
@@ -8681,7 +8683,9 @@ fn run_strategy_folder_sync_gate(
                 let state = c.state_snapshot();
                 state.strats().folders_last_modified()
                     == a.state_snapshot().strats().folders_last_modified()
-                    && state.strats().folder_paths().any(|p| p == new)
+                    && state.strats().has_folder(&new)
+                    && state.strats().has_folder(&quoted)
+                    && c.strategy_snapshot(id).is_some_and(|s| s.path.as_ref() == new)
                     && !state
                         .strats()
                         .folder_paths()

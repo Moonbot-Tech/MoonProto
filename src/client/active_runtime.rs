@@ -149,6 +149,9 @@ impl MoonClient {
             !cfg.application.comment.trim().is_empty(),
             "Set a nonblank application description with ClientConfig::with_application(...)"
         );
+        if let Some(initial) = &connect.init.initial_strategies {
+            crate::validate_strategy_folder_paths(initial.strategies.iter().map(|row| row.path.as_ref()))?;
+        }
         let (tx, rx) = runtime_channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let runtime_shutdown = Arc::clone(&shutdown);
@@ -1074,10 +1077,9 @@ impl MoonClient {
         strategy_id: u64,
         folder_path: impl Into<String>,
     ) -> Result<(), MoonClientError> {
-        self.send_no_reply(RuntimeCommand::Strat(StratRuntimeCommand::Delete {
-            strategy_id,
-            folder_path: folder_path.into(),
-        }))
+        let folder_path = folder_path.into();
+        crate::strategy_path::validate(&folder_path)?;
+        self.send_no_reply(RuntimeCommand::Strat(StratRuntimeCommand::Delete { strategy_id, folder_path }))
     }
 
     /// Synchronize the Active Lib local strategy list after a terminal edit.
@@ -1091,6 +1093,9 @@ impl MoonClient {
         strategies: Vec<crate::commands::strategy_serializer::StrategySnapshot>,
         apply_to_orders: bool,
     ) -> Result<(), MoonClientError> {
+        for row in &strategies {
+            crate::strategy_path::validate(&row.path)?;
+        }
         self.send_no_reply(RuntimeCommand::StrategySnapshotBatch(strategies, apply_to_orders))
     }
 
@@ -1421,6 +1426,11 @@ mod tests {
             join: Default::default(),
             lifecycle_join: Default::default(),
         };
+        assert!(client.strategies().delete(0, "bad//path").is_err());
+        let encoded = crate::join_strategy_path(["A/B", "x\"y"]).unwrap();
+        client.strategies().delete(0, &encoded).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(),
+            RuntimeCommand::Strat(StratRuntimeCommand::Delete { strategy_id: 0, folder_path }) if folder_path == encoded));
         let start = client.strategies().start().unwrap();
         let stop = client.strategies().stop().unwrap();
         assert_ne!(start, stop);

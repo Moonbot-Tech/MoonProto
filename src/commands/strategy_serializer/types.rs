@@ -167,7 +167,8 @@ pub struct StrategySnapshot {
     pub kind: u8,
     #[cfg(not(any(test, feature = "diagnostics")))]
     pub(crate) kind: u8,
-    /// Folder path from `PathDict` by `PathID`; empty when `PathID` is out of range.
+    /// Encoded folder path. Use [`crate::split_strategy_path`] for display and
+    /// [`crate::join_strategy_path`] to edit names. An empty path is the root.
     ///
     /// `Arc<str>`: many strategies share the same folder path, so the reader
     /// hands out a refcount bump per strategy instead of a fresh heap copy —

@@ -217,7 +217,28 @@ the strategy's normal edit-date update.
 
 Read `state.strats().folder_paths()` after `StratEvent::SnapshotFull`. The list
 contains every confirmed folder and parent, including folders with no strategies.
-Its iteration order is unspecified; it is not the strategy order.
+Its iteration order is unspecified. Strategy order is independent.
+
+MoonBot **7.74 F6** preserves literal slashes and double quotes in folder names.
+Keep the encoded paths from snapshots as keys. Split them for display and join
+edited names before calling the editor, tree sync, or `delete`. Never infer folder
+boundaries from whitespace.
+
+```rust
+use moonproto::{join_strategy_path, split_strategy_path};
+
+let one = join_strategy_path(["A/B"])?;       // "A/B" including the outer quotes
+let two = join_strategy_path(["A", "B"])?;    // A/B
+let path = join_strategy_path(["EMA / ORGANIC", "A\"B"])?;
+assert_ne!(one, two);
+assert_eq!(split_strategy_path(&path)?, ["EMA / ORGANIC", "A\"B"]);
+```
+
+A slash separates names only outside quotes. A name containing a slash or a
+double quote is quoted as a whole. A double quote inside it is doubled.
+Spaces and backslashes are ordinary characters. An empty path denotes the root.
+After updating the core, reload its tree before editing paths cached from a
+build that did not distinguish these names.
 
 Wait until `state.strats().folders_last_modified() > 0` before editing folders.
 Zero means the first versioned folder tree has not arrived, or the core does not
@@ -289,9 +310,10 @@ their timestamp is independent of strategy order and individual edit dates.
 A late older Full cannot restore deleted empty folders. Full replies and
 reconnect preserve the complete folder tree, including an empty tree.
 
-Paths use `/`, are case-insensitive, and must fit 255 UTF-8 bytes. New folder
-intents reject empty path segments, surrounding whitespace, quotes, line breaks,
-NUL, or a tree exceeding the snapshot dictionary's capacity.
+The 255-byte UTF-8 limit applies to the entire encoded path, including separators
+and quoting. Empty names, malformed quoting, line breaks and NUL are rejected.
+Use `moonproto::validate_strategy_folder_paths` on the combined folder and
+strategy paths if the UI needs to check a full tree before submission.
 A case-only rename is not a distinct folder-tree change.
 
 Known limits: concurrent complete folder edits use the newer timestamp; a lost

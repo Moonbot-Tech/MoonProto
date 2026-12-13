@@ -156,6 +156,9 @@ pub mod shared_config;
 pub mod state;
 pub mod time;
 
+mod strategy_path;
+pub use strategy_path::{join_strategy_path, split_strategy_path, validate_strategy_folder_paths};
+
 // Low-level wire machinery: kept crate-internal. The high-level API
 // (`client` / `events` / `state`) is the application model; the byte-level
 // layers below are an implementation detail. User-facing configuration/state

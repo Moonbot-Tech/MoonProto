@@ -2126,6 +2126,48 @@ mod tests {
     }
 
     #[test]
+    fn literal_slash_and_nested_folders_survive_full_sync_and_independent_deletion() {
+        let mut client = ready_client();
+        let mut sender = crate::events::EventDispatcher::new();
+        let mut receiver = crate::events::EventDispatcher::new();
+        let mut rows = strategy_test_list(1);
+        let literal = crate::join_strategy_path(["A/B"]).unwrap();
+        let empty = crate::join_strategy_path(["EMA / ORGANIC", "A\"B"]).unwrap();
+        rows[0].path = literal.clone().into();
+        apply_strategy_test_list(&mut sender, &rows);
+        apply_comment_strategy_schema(&mut receiver);
+        let mut pending = RuntimePending::default();
+        for other in ["Other", "Renamed"] {
+            let paths = vec![literal.clone(), "A/B".into(), empty.clone(), other.into()];
+            crate::validate_strategy_folder_paths(paths.iter().map(String::as_str)).unwrap();
+            handle_command(&mut client, &mut sender, RuntimeCommand::StrategyFolders {
+                strategies: None, paths,
+            }, &mut pending);
+            let (packets, _, _) = client.take_send_queues_for_test();
+            assert_eq!(packets.len(), 1);
+            receiver.dispatch_into(Command::Strat, &packets[0].data, 0, &mut Vec::new());
+            sender.dispatch_into(Command::Strat, &packets[0].data, 0, &mut Vec::new());
+            let tree = receiver.strats();
+            assert_eq!(tree.folder_paths().count(), 6);
+            for path in [literal.as_str(), "A", "A/B", r#""EMA / ORGANIC""#, &empty, other] {
+                assert!(tree.has_folder(path), "{path}");
+            }
+            assert_eq!(tree.snapshot(1).unwrap().path.as_ref(), literal);
+        }
+
+        for path in ["A", empty.as_str()] {
+            let delete = crate::commands::strat::build_delete(123, 0, path);
+            receiver.dispatch_into(Command::Strat, &delete, 0, &mut Vec::new());
+            assert!(!receiver.strats().has_folder(path));
+        }
+        let tree = receiver.strats();
+        assert!(!tree.has_folder("A/B"));
+        assert!(tree.has_folder(&literal));
+        assert!(tree.has_folder(r#""EMA / ORGANIC""#));
+        assert_eq!(tree.snapshot(1).unwrap().path.as_ref(), literal);
+    }
+
+    #[test]
     fn strategy_folders_full_is_replaceable_and_old_snapshots_cannot_restore_deleted_paths() {
         let mut client = ready_client();
         let mut dispatcher = crate::events::EventDispatcher::new();

@@ -8,6 +8,7 @@ use super::{
 };
 use std::sync::{mpsc, Arc};
 use crate::commands::engine_api::EngineMethod;
+use crate::validate_strategy_folder_paths;
 
 /// Order intent handle.
 ///
@@ -1869,7 +1870,8 @@ impl MoonStrategies<'_> {
         self.client.strat_sell_price_update(strategy_id, sell_price)
     }
 
-    /// Delete one strategy or folder.
+    /// Delete one strategy or folder. Pass the encoded path from
+    /// `folder_paths()` or [`crate::join_strategy_path`]. Use "" for a strategy alone.
     pub fn delete(
         &self,
         strategy_id: u64,
@@ -1990,63 +1992,26 @@ impl MoonStrategies<'_> {
     }
 }
 
-fn validate_strategy_folder_paths<'a>(
-    paths: impl Iterator<Item = &'a str>,
-) -> Result<(), MoonClientError> {
-    let mut unique = std::collections::HashSet::new();
-    for path in paths {
-        if path.len() > usize::from(u8::MAX) || path.contains(['\r', '\n', '\0', '"']) {
-            return Err(MoonClientError::InvalidStrategyFolders(
-                "paths must fit 255 UTF-8 bytes and contain no quotes/control characters",
-            ));
-        }
-        if path.is_empty() {
-            continue;
-        }
-        let mut prefix = String::new();
-        for part in path.split('/') {
-            if part.is_empty() || part.trim() != part {
-                return Err(MoonClientError::InvalidStrategyFolders(
-                    "folder names must be nonempty and have no surrounding whitespace",
-                ));
-            }
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            unique.insert(prefix.to_lowercase());
-        }
-    }
-    // The root path also occupies a dictionary entry when it contains strategies.
-    if unique.len() >= usize::from(u16::MAX) {
-        return Err(MoonClientError::InvalidStrategyFolders(
-            "too many folder paths for the snapshot dictionary",
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn strategy_folder_paths_validate_wire_bytes_and_delphi_path_syntax() {
-        assert!(validate_strategy_folder_paths(["", "A/B", "a/b"].into_iter()).is_ok());
+        assert!(validate_strategy_folder_paths(["", "A/B", "a/b", " spaced", r#""A / B"/C"#]).is_ok());
         let max = "a".repeat(255);
-        assert!(validate_strategy_folder_paths([max.as_str()].into_iter()).is_ok());
+        assert!(validate_strategy_folder_paths([max.as_str()]).is_ok());
         for path in [
             "a".repeat(256),
             "\u{e9}".repeat(128),
             "a//b".into(),
             "a/".into(),
-            " spaced".into(),
             "a\"b".into(),
             "a\nb".into(),
             "a\0b".into(),
         ] {
             assert!(
-                validate_strategy_folder_paths([path.as_str()].into_iter()).is_err(),
+                validate_strategy_folder_paths([path.as_str()]).is_err(),
                 "{path:?}"
             );
         }

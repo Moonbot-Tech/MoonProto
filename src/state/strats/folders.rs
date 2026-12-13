@@ -37,15 +37,11 @@ impl StratsState {
         if path.is_empty() || folders.contains_key(&Self::folder_key(path)) {
             return false;
         }
-        let mut current = String::new();
-        for part in path.split('/') {
-            if !current.is_empty() {
-                current.push('/');
-            }
-            current.push_str(part);
-            folders
-                .entry(Self::folder_key(&current))
-                .or_insert(current.clone());
+        if crate::strategy_path::visit(path, |prefix, _| {
+            folders.entry(Self::folder_key(prefix)).or_insert_with(|| prefix.to_owned());
+        }).is_err() {
+            // Preserve an unrecognized incoming name without inventing more ancestors.
+            folders.insert(Self::folder_key(path), path.to_owned());
         }
         true
     }
