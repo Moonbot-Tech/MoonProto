@@ -740,6 +740,22 @@ impl MoonStreams<'_> {
         self.client.subscribe_trades_for(mode, market_names)
     }
 
+    /// Replace the trade subscription with a live recorder. Initially no detailed
+    /// charts are open. The core subscription follows the requested row kinds.
+    #[cfg(feature = "trade-feed")]
+    pub fn subscribe_trade_feed(&self, config: crate::TradeFeedConfig) -> Result<crate::TradeFeed, MoonClientError> {
+        let (scope, reader) = crate::trade_feed::FeedScope::new(config);
+        self.client.send_no_reply(RuntimeCommand::SubscribeFeed(scope))?;
+        Ok(reader)
+    }
+
+    /// Replace the open charts of the current trade feed. An empty list closes
+    /// every chart. Background recording and analytics continue uninterrupted.
+    #[cfg(feature = "trade-feed")]
+    pub fn set_trade_charts(&self, names: impl IntoIterator<Item = impl Into<String>>) -> Result<(), MoonClientError> {
+        self.client.send_no_reply(RuntimeCommand::TradeCharts(names.into_iter().map(Into::into).collect()))
+    }
+
     /// Keep the all-trades stream disabled across reconnects.
     pub fn unsubscribe_all_trades(&self) -> Result<(), MoonClientError> {
         self.client.unsubscribe_all_trades()

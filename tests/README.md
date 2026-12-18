@@ -260,12 +260,20 @@ FireTest:
 
 ```powershell
 $env:MOONPROTO_FIRETEST_PROFILE = "quick"
-cargo test --release --features diagnostics --test fire_test fire_test_active_library_health -- --exact --ignored --nocapture
+cargo test --release --features diagnostics,trade-feed --test fire_test fire_test_active_library_health -- --exact --ignored --nocapture
 ```
 
 Set `MOONPROTO_FIRETEST_PROFILE = "full"` for the full health scenario. Keep the
 exact name filter: without it, Cargo also runs the separate ignored tests below;
 the quick-profile setting does not make those tests read-only.
+
+With `trade-feed` enabled the full profile also checks live recording on
+the configured market, with background analytics and before, during and
+after an open chart. Run this check alone without trading or changing settings.
+
+```powershell
+cargo test --release --features diagnostics,trade-feed --test fire_test trade_feed::fire_test_trade_feed -- --exact --ignored --nocapture
+```
 
 Both profiles print `disk busy` (device I/O activity) and `root used` (space
 used on `/`, as in `df /`) in the core health summary. An unavailable reading

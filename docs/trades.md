@@ -65,6 +65,67 @@ public read model already reports no active subscription. The disabled intent
 is retained and replayed after reconnect, while positive recovery waits until a
 trade packet proves that it belongs to the current server token.
 
+## Live recording without full charts
+
+Enable the optional Cargo feature `trade-feed` to keep your own short tape.
+One subscription covers recording, optional background statistics and open charts.
+
+```rust
+use moonproto::{TradeFeedConfig, TradeRow, TradeRowKinds as K};
+use std::num::NonZeroUsize;
+
+let packets = NonZeroUsize::new(512).unwrap(); // choose for your peak traffic
+let feed = client.streams().subscribe_trade_feed(
+    TradeFeedConfig::new(K::TRADES | K::MM_ORDERS, packets).with_analytics()
+)?;
+
+// On the existing trade wakeup, drain this client in delivery order.
+while let Some(batch) = feed.try_recv() {
+    if batch.gap_before { mark_incomplete(); }
+    for section in batch.sections() {
+        for row in section.rows() {
+            match row {
+                TradeRow::Trade(t) => record(section.market(), section.kind(), t, batch.resend),
+                TradeRow::MarketMaker { time, volume, q, companion } =>
+                    record_heat_map(section.market(), time, volume, q, companion),
+            }
+        }
+    }
+}
+
+// Supply the complete list of open charts. Recording continues.
+client.streams().set_trade_charts(["BTCUSDT"])?;
+let ticket = client.history().request_chart("BTCUSDT")?;
+// Later, when the last chart closes
+client.streams().set_trade_charts(std::iter::empty::<String>())?;
+```
+
+- Choose `TRADES` for the main tape, `SPOT` for the additional spot tape,
+  `LIQUIDATIONS` for liquidations and `MM_ORDERS` for heat map rows.
+  The latter requests MM delivery. An optional companion carries the taker
+  address and its color. These rows can aggregate several fills.
+- By default the feed covers every market. Use `.for_markets(["ETHUSDT"])`
+  to select a subset. An empty selection here records nothing. Charts can
+  be outside that subset. Filtering is local to the client.
+- Omit `.with_analytics()` for recording alone. With it, the SDK maintains
+  rolling volumes, price ranges, deltas and five-minute candles for background
+  markets. The history sizing policy still applies, including Compact's
+  omission of five-minute rings. Use normal sizing for a full screener.
+- Charts start closed. Opening a chart starts detailed rings for that market.
+  Show your own recording immediately. Read older data from the chart archive
+  once ready. Avoid counting overlapping intervals twice. Chart downloads stay
+  out of the live feed and preserve the screener's live rolling statistics.
+  On close, drop old chart readers and acquire fresh readers on the next open.
+- The packet limit bounds unread batches on this client. A slow reader loses
+  the oldest batches. The next surviving batch has `gap_before` set. A failed
+  recovery or session reset also marks a discontinuity. The signal covers the
+  whole stream. Late resends keep the original row times and may arrive after
+  newer trades. Continue draining ordinary client events as usual.
+- The SDK restores the feed on reconnect. A different exchange or base
+  currency starts a fresh market session. Recreate the feed on `MarketChanged`.
+  A new trade subscription replaces the previous one. Use
+  `unsubscribe_all_trades()` to stop both recording and charts.
+
 ## Events
 
 ```rust

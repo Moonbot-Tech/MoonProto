@@ -205,7 +205,7 @@ pub(super) fn runtime_loop(
                     u8::MAX,
                     pending.auto_candles.len() + pending.auto_candles_apply.len(),
                 );
-            if !pending.auto_candles_requested && client.trade_storage_intent().is_some() {
+            if !pending.auto_candles_requested && pending.auto_candles_scope.is_some() {
                 schedule_auto_candles_snapshot(&mut client, &mut pending);
             }
             let market_history_changed =
@@ -1611,6 +1611,47 @@ mod tests {
         assert!(pending.auto_candles.is_empty());
         assert!(pending.auto_candles_apply.is_empty());
         assert!(pending.auto_candles_scope.is_none());
+    }
+
+    #[cfg(feature = "trade-feed")]
+    #[test]
+    fn trade_feed_keeps_subscription_and_screener_snapshot_across_chart_changes() {
+        use crate::state::MarketHistoryTicket;
+        let mut client = ready_client();
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        let config = || crate::TradeFeedConfig::new(crate::TradeRowKinds::MM_ORDERS, 8.try_into().unwrap());
+        let (plan, _reader) = crate::trade_feed::FeedScope::new(config());
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeFeed(plan), &mut pending);
+        assert!(client.trade_storage_intent().unwrap().retain_mm_orders);
+        assert!(!pending.auto_candles_requested);
+        assert_eq!(client.take_send_queues_for_test().0.len(), 1);
+        let (plan, _reader) = crate::trade_feed::FeedScope::new(config().with_analytics());
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeFeed(plan), &mut pending);
+        let uid = pending.auto_candles[0].uid;
+        assert_eq!(client.take_send_queues_for_test().0.len(), 1);
+        let archive = |id| RuntimeCommand::MarketHistory(
+            MarketHistoryTicket::new("BTCUSDT".into(), id), EngineMethod::RequestMarketHistory,
+        );
+        handle_command(&mut client, &mut dispatcher, archive(1), &mut pending);
+        assert!(pending.market_history.is_empty());
+        let charts = RuntimeCommand::TradeCharts(["BTCUSDT".into()].into_iter().collect());
+        handle_command(&mut client, &mut dispatcher, charts, &mut pending);
+        handle_command(&mut client, &mut dispatcher, archive(2), &mut pending);
+        assert_eq!(pending.market_history.len(), 1);
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::TradeCharts(Default::default()), &mut pending);
+        assert!(pending.market_history.is_empty());
+        assert_eq!(pending.auto_candles[0].uid, uid);
+        assert_eq!(client.take_send_queues_for_test().0.len(), 1, "only the archive");
+        let original = client.trade_storage_intent().unwrap();
+        client.server_token += 1;
+        client.restore_registry_subscriptions();
+        assert_eq!(client.take_send_queues_for_test().0.len(), 1, "resubscribe after reconnect");
+        let replayed = client.trade_storage_intent().unwrap();
+        assert!(replayed.retain_mm_orders);
+        assert_eq!(replayed.scope, original.scope);
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::UnsubscribeAllTrades, &mut pending);
+        assert!(client.trade_storage_intent().is_none());
     }
 
     #[test]

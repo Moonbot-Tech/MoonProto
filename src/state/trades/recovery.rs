@@ -94,6 +94,8 @@ impl TradesState {
 
             if b.retry_count >= MAX_RETRY_COUNT {
                 if ((now_ms - b.last_retry_ms).abs() as f64) > path_delay_ms {
+                    #[cfg(feature = "trade-feed")]
+                    { self.feed_gap = true; }
                     #[cfg(any(test, feature = "diagnostics"))]
                     events.push(TradesEvent::BucketClosed {
                         start: b.start_num,

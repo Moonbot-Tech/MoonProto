@@ -163,9 +163,19 @@ pub(super) fn handle_command(
         }
         RuntimeCommand::SubscribeTradesFor { want_mm, markets } => {
             client.subscribe_trades_for(want_mm, markets);
-            sync_runtime_trade_storage_scope(client, dispatcher);
-            cancel_unselected_market_history(client, dispatcher, pending);
-            schedule_auto_candles_snapshot(client, pending);
+            update_trade_scope(client, dispatcher, pending);
+            false
+        }
+        #[cfg(feature = "trade-feed")]
+        RuntimeCommand::SubscribeFeed(feed) => {
+            client.sender_internal().subscribe_feed(feed);
+            update_trade_scope(client, dispatcher, pending);
+            false
+        }
+        #[cfg(feature = "trade-feed")]
+        RuntimeCommand::TradeCharts(charts) => {
+            client.sender_internal().set_trade_charts(charts);
+            update_trade_scope(client, dispatcher, pending);
             false
         }
         RuntimeCommand::UnsubscribeAllTrades => {
@@ -458,6 +468,12 @@ pub(super) fn handle_command(
     }
 }
 
+fn update_trade_scope(client: &mut Client, dispatcher: &mut crate::events::EventDispatcher, pending: &mut RuntimePending) {
+    sync_runtime_trade_storage_scope(client, dispatcher);
+    cancel_unselected_market_history(client, dispatcher, pending);
+    schedule_auto_candles_snapshot(client, pending);
+}
+
 pub(super) fn schedule_auto_candles_snapshot(client: &mut Client, pending: &mut RuntimePending) {
     if client.cfg.market_history.is_compact() {
         return;
@@ -466,9 +482,16 @@ pub(super) fn schedule_auto_candles_snapshot(client: &mut Client, pending: &mut 
         return;
     };
     let scope = intent.scope;
-    if pending.auto_candles_scope.as_deref() != Some(scope.as_ref()) {
+    if !pending.auto_candles_scope.as_ref().is_some_and(|previous| previous.same_candles(&scope)) {
         clear_auto_candles_pending(client, pending);
         pending.auto_candles_scope = Some(scope);
+    }
+    #[cfg(feature = "trade-feed")]
+    if let Some(crate::state::TradeStorageScope::Feed(feed)) = pending.auto_candles_scope.as_deref() {
+        if !feed.needs_candles() {
+            pending.auto_candles_scope = None;
+            return;
+        }
     }
     if pending.auto_candles_requested {
         return;
@@ -492,7 +515,7 @@ fn schedule_market_history(
     method: EngineMethod,
 ) {
     // Validate owned state, not an asynchronously published reader snapshot.
-    if !client.trade_storage_intent().is_some_and(|intent| intent.scope.contains(&ticket.market)) {
+    if !client.trade_storage_intent().is_some_and(|intent| intent.scope.chart(&ticket.market)) {
         dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Failed {
             ticket,
             error: "market is outside the retained trades scope".to_string(),
@@ -518,7 +541,7 @@ fn cancel_unselected_market_history(
 ) {
     let intent = client.trade_storage_intent();
     let mut keep = |ticket: &crate::state::MarketHistoryTicket| {
-        if intent.as_ref().is_some_and(|intent| intent.scope.contains(&ticket.market)) {
+        if intent.as_ref().is_some_and(|intent| intent.scope.chart(&ticket.market)) {
             return true;
         }
         dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Failed {

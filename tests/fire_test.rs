@@ -94,6 +94,9 @@ mod history_compare;
 mod n2_controls;
 #[path = "fire_test/strategy_history.rs"]
 mod strategy_history;
+#[cfg(feature = "trade-feed")]
+#[path = "fire_test/trade_feed.rs"]
+mod trade_feed;
 #[path = "fire_test/spot_currency.rs"]
 mod spot_currency;
 
@@ -10956,6 +10959,9 @@ fn fire_test_active_library_health() {
         run_quick_fire_test(&cfg, keys);
         return;
     }
+
+    #[cfg(feature = "trade-feed")]
+    trade_feed::check(&cfg, keys);
 
     if std::env::var("MOONPROTO_FIRETEST_SETTINGS_SNAPSHOT").as_deref() == Ok("1") {
         core_management::run_settings_snapshot_check(&cfg, keys);

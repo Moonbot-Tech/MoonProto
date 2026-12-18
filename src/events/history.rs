@@ -156,7 +156,7 @@ impl EventDispatcher {
     ) -> Option<std::sync::mpsc::Receiver<Result<crate::state::MarketHistoryApplySummary, String>>>
     {
         self.sync_market_history_storage();
-        if !self.active_trade_storage_allows_market(&market_name) {
+        if !self.trade_storage_scope.as_ref().is_some_and(|scope| scope.chart(&market_name)) {
             return None;
         }
         self.market_history.as_ref()?.apply_market_archive_async(
@@ -215,10 +215,10 @@ impl EventDispatcher {
             return;
         }
         if self.trade_storage_scope.as_ref() != scope {
-            self.trade_storage_scope = scope.cloned();
+            let previous = std::mem::replace(&mut self.trade_storage_scope, scope.cloned());
             self.sync_market_history_storage();
-            if self.trade_storage_scope.is_some() {
-                self.queue_current_last_price_history(now_time_days);
+            if let Some(scope) = scope {
+                self.queue_current_last_price_history(now_time_days, scope, previous.as_deref());
             }
         } else {
             // Adopt an equal replacement once, so later packets use pointer equality.

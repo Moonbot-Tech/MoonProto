@@ -321,9 +321,20 @@ impl EventDispatcher {
     }
 
     // parity: MoonBot MarketsU.pas:TMarket.AddFrom (LastPrice history backfill)
-    pub(super) fn queue_current_last_price_history(&self, now_time_days: f64) {
-        let Some(scope) = self.trade_storage_scope.as_ref() else {
-            return;
+    pub(super) fn queue_current_last_price_history(
+        &self, now_time_days: f64, scope: &crate::state::TradeStorageScope, _previous: Option<&crate::state::TradeStorageScope>,
+    ) {
+        // Switching one chart must not append a duplicate point to every other open chart.
+        #[cfg(feature = "trade-feed")]
+        let added;
+        #[cfg(feature = "trade-feed")]
+        let scope = match (scope, _previous) {
+            (crate::state::TradeStorageScope::Feed(new), Some(crate::state::TradeStorageScope::Feed(old))) => {
+                if new.charts.is_subset(&old.charts) { return; }
+                added = crate::state::TradeStorageScope::Markets(new.charts.difference(&old.charts).cloned().collect());
+                &added
+            }
+            _ => scope,
         };
         let rows = self.markets.current_last_price_history_rows(scope);
         self.queue_last_price_history(Some(now_time_days), rows);

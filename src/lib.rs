@@ -155,6 +155,10 @@ mod ntp;
 pub mod shared_config;
 pub mod state;
 pub mod time;
+#[cfg(feature = "trade-feed")]
+mod trade_feed;
+#[cfg(feature = "trade-feed")]
+pub use trade_feed::{TradeBatch, TradeFeed, TradeFeedConfig, TradeRow, TradeRowKinds, TradeSection};
 
 mod strategy_path;
 pub use strategy_path::{join_strategy_path, split_strategy_path, validate_strategy_folder_paths};

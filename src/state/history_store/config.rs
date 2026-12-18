@@ -36,6 +36,8 @@ pub(crate) enum TradeStorageScope {
     #[default]
     All,
     Markets(BTreeSet<String>),
+    #[cfg(feature = "trade-feed")]
+    Feed(crate::trade_feed::FeedScope),
 }
 
 impl TradeStorageScope {
@@ -60,7 +62,25 @@ impl TradeStorageScope {
         match self {
             Self::All => true,
             Self::Markets(names) => names.contains(market_name),
+            #[cfg(feature = "trade-feed")]
+            Self::Feed(feed) => feed.analytics(market_name) || feed.charts.contains(market_name),
         }
+    }
+
+    pub(crate) fn chart(&self, name: &str) -> bool {
+        #[cfg(feature = "trade-feed")]
+        if let Self::Feed(feed) = self {
+            return feed.charts.contains(name);
+        }
+        self.contains(name)
+    }
+
+    pub(crate) fn same_candles(&self, other: &Self) -> bool {
+        #[cfg(feature = "trade-feed")]
+        if let (Self::Feed(a), Self::Feed(b)) = (self, other) {
+            return a.same_candle_scope(b);
+        }
+        self == other
     }
 
     #[cfg(test)]

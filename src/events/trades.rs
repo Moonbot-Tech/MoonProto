@@ -16,6 +16,17 @@ use crate::state::{
     TradesEvent, TradesPacketEffect,
 };
 
+#[derive(Clone, Copy)]
+struct Route {
+    tail: bool,
+    history: bool,
+    feed: bool,
+}
+
+impl Route {
+    fn collect(self) -> bool { self.history || self.feed }
+}
+
 impl EventDispatcher {
     pub(super) fn client_new_data_trades_stream(
         &mut self,
@@ -35,6 +46,7 @@ impl EventDispatcher {
                 self.collect_known_trades_events(
                     &decoded,
                     effects,
+                    false,
                     now_ms,
                     history_now_time_days,
                     utc_offset_minutes,
@@ -71,6 +83,7 @@ impl EventDispatcher {
                     self.collect_known_trades_events(
                         &decoded,
                         effects,
+                        true,
                         now_ms,
                         history_now_time_days,
                         utc_offset_minutes,
@@ -114,10 +127,37 @@ impl EventDispatcher {
         event_time + packet_time_shift.unwrap_or(0.0)
     }
 
+    // Resolve destinations once per section. Feed-only markets do not update
+    // the price tail or take the per-trade market lock.
+    #[inline]
+    fn trade_route(&self, name: &str, kind: MarketHistoryStreamSectionKind, history: bool) -> Option<Route> {
+        use MarketHistoryStreamSectionKind as Kind;
+        let scope = self.trade_storage_scope.as_deref();
+        let retain = history && (kind != Kind::MMOrders || self.retain_mm_orders);
+        #[cfg(feature = "trade-feed")]
+        if let Some(crate::state::TradeStorageScope::Feed(plan)) = scope {
+            use crate::TradeRowKinds as K;
+            let chart = plan.charts.contains(name);
+            let stats = kind == Kind::FuturesTrades && plan.analytics(name);
+            let feed = plan.records(name, match kind {
+                Kind::FuturesTrades => K::TRADES,
+                Kind::SpotTrades => K::SPOT,
+                Kind::Liquidations => K::LIQUIDATIONS,
+                Kind::MMOrders => K::MM_ORDERS,
+            });
+            let history = retain && (chart || stats);
+            return (feed || history).then_some(Route { tail: chart || stats, history, feed });
+        }
+        self.trade_section_visible_to_active_lib(name).then_some(Route {
+            tail: true, history: retain && scope.is_some(), feed: false,
+        })
+    }
+
     // parity: MoonBot MoonProtoEngine.pas:ProcessTradesStream (per-section apply loop)
     fn apply_known_trades_sections(
         &mut self,
         decoded: &DecodedTradesPacket<'_>,
+        _resend: bool,
         now_ms: Option<i64>,
         history_now_time_days: Option<f64>,
         utc_offset_minutes: Option<i64>,
@@ -125,152 +165,89 @@ impl EventDispatcher {
     ) {
         let collect_history =
             history_now_time_days.is_some() && self.market_history.is_some() && now_ms.is_some();
+        #[cfg(feature = "trade-feed")]
+        let (mut publish, mut store) = (false, false);
         let mut history_sections = Vec::new();
         let mut history_trade_rows = Vec::new();
         let mut history_mm_order_rows = Vec::new();
+        let mut add_section = |market: &crate::state::MarketHandle, kind, start, len, route: Route| {
+            if len == 0 {
+                return;
+            }
+            #[cfg(feature = "trade-feed")]
+            {
+                publish |= route.feed;
+                store |= route.history;
+            }
+            #[cfg(not(feature = "trade-feed"))]
+            let _ = route;
+            history_sections.push(MarketHistoryStreamSection {
+                market_name: market.name_arc(),
+                kind, start, len,
+                #[cfg(feature = "trade-feed")]
+                feed: route.feed,
+                #[cfg(feature = "trade-feed")]
+                store: route.history,
+            });
+        };
         let mut packet_time_shift = utc_offset_minutes.map(|minutes| -(minutes as f64) / 1440.0);
         for section in decoded.sections() {
             match section {
-                TradeSectionRef::Trades(rows) => {
-                    let market_index = rows.market_index();
-                    let is_spot = rows.is_spot();
-                    let row_count = rows.len();
-                    let Some(market) = self.markets.market_by_index(market_index) else {
-                        continue;
+                TradeSectionRef::Trades(rows) | TradeSectionRef::LiqOrders(rows) => {
+                    let Some(market) = self.markets.market_by_index(rows.market_index()) else { continue };
+                    let liq = matches!(section, TradeSectionRef::LiqOrders(_));
+                    let spot = rows.is_spot();
+                    let kind = if liq {
+                        MarketHistoryStreamSectionKind::Liquidations
+                    } else if spot {
+                        MarketHistoryStreamSectionKind::SpotTrades
+                    } else {
+                        MarketHistoryStreamSectionKind::FuturesTrades
                     };
-                    let market_name = market.name();
-                    if !self.trade_section_visible_to_active_lib(market_name) {
-                        continue;
+                    let Some(route) = self.trade_route(market.name(), kind, collect_history) else { continue };
+                    let start = history_trade_rows.len();
+                    if route.collect() {
+                        history_trade_rows.reserve(rows.len());
                     }
-                    let collect_market_history =
-                        collect_history && self.active_trade_storage_allows_market(market_name);
-                    let history_start = history_trade_rows.len();
-                    if collect_market_history {
-                        history_trade_rows.reserve(row_count);
-                    }
-                    for trade in rows {
+                    let tail = now_ms.filter(|_| route.tail && !liq);
+                    // A skipped liquidation still sets the pre-Ping packet offset.
+                    let count = if liq && !route.collect() { 1 } else { rows.len() };
+                    for trade in rows.take(count) {
                         Self::ensure_trades_packet_time_shift(
-                            decoded.base_time,
-                            trade.time_delta_ms,
-                            history_now_time_days,
-                            &mut packet_time_shift,
+                            decoded.base_time, trade.time_delta_ms, history_now_time_days, &mut packet_time_shift,
                         );
-                        if let Some(now_ms) = now_ms {
-                            self.markets.apply_trade_tail_row(
-                                market,
-                                trade.is_spot,
-                                trade.price,
-                                trade.qty,
-                                now_ms,
-                            );
+                        if let Some(time) = tail {
+                            self.markets.apply_trade_tail_row(market, spot, trade.price, trade.qty, time);
                         }
-                        if collect_market_history {
+                        if route.collect() {
                             history_trade_rows.push(MarketHistoryTradeInput {
-                                time_delta_ms: trade.time_delta_ms,
-                                price: trade.price,
-                                qty: trade.qty,
+                                time_delta_ms: trade.time_delta_ms, price: trade.price, qty: trade.qty,
                             });
                         }
                     }
-                    let history_len = history_trade_rows.len() - history_start;
-                    if collect_market_history && history_len > 0 {
-                        history_sections.push(MarketHistoryStreamSection {
-                            market_name: market.name_arc(),
-                            kind: if is_spot {
-                                MarketHistoryStreamSectionKind::SpotTrades
-                            } else {
-                                MarketHistoryStreamSectionKind::FuturesTrades
-                            },
-                            start: history_start,
-                            len: history_len,
-                        });
-                    }
+                    let len = history_trade_rows.len() - start;
+                    add_section(market, kind, start, len, route);
                 }
                 TradeSectionRef::MMOrders(rows) => {
-                    let market_index = rows.market_index();
-                    let row_count = rows.len();
-                    let Some(market) = self.markets.market_by_index(market_index) else {
-                        continue;
-                    };
-                    let market_name = market.name();
-                    if !self.trade_section_visible_to_active_lib(market_name) {
-                        continue;
+                    let Some(market) = self.markets.market_by_index(rows.market_index()) else { continue };
+                    let kind = MarketHistoryStreamSectionKind::MMOrders;
+                    let Some(route) = self.trade_route(market.name(), kind, collect_history) else { continue };
+                    let start = history_mm_order_rows.len();
+                    if route.collect() {
+                        history_mm_order_rows.reserve(rows.len());
                     }
-                    let collect_market_history = collect_history
-                        && self.retain_mm_orders
-                        && self.active_trade_storage_allows_market(market_name);
-                    let history_start = history_mm_order_rows.len();
-                    if collect_market_history {
-                        history_mm_order_rows.reserve(row_count);
-                    }
-                    let rows_to_read = if collect_market_history { row_count } else { 1 };
-                    for row in rows.take(rows_to_read) {
+                    let count = if route.collect() { rows.len() } else { 1 };
+                    for row in rows.take(count) {
                         Self::ensure_trades_packet_time_shift(
-                            decoded.base_time,
-                            row.time_delta_ms,
-                            history_now_time_days,
-                            &mut packet_time_shift,
+                            decoded.base_time, row.time_delta_ms, history_now_time_days, &mut packet_time_shift,
                         );
-                        if collect_market_history {
+                        if route.collect() {
                             history_mm_order_rows.push(MarketHistoryMMOrderInput {
-                                time_delta_ms: row.time_delta_ms,
-                                volume: row.vol,
-                                q: row.q,
-                                taker: row.taker,
+                                time_delta_ms: row.time_delta_ms, volume: row.vol, q: row.q, taker: row.taker,
                             });
                         }
                     }
-                    let history_len = history_mm_order_rows.len() - history_start;
-                    if collect_market_history && history_len > 0 {
-                        history_sections.push(MarketHistoryStreamSection {
-                            market_name: market.name_arc(),
-                            kind: MarketHistoryStreamSectionKind::MMOrders,
-                            start: history_start,
-                            len: history_len,
-                        });
-                    }
-                }
-                TradeSectionRef::LiqOrders(rows) => {
-                    let market_index = rows.market_index();
-                    let row_count = rows.len();
-                    let Some(market) = self.markets.market_by_index(market_index) else {
-                        continue;
-                    };
-                    let market_name = market.name();
-                    if !self.trade_section_visible_to_active_lib(market_name) {
-                        continue;
-                    }
-                    let collect_market_history =
-                        collect_history && self.active_trade_storage_allows_market(market_name);
-                    let history_start = history_trade_rows.len();
-                    if collect_market_history {
-                        history_trade_rows.reserve(row_count);
-                    }
-                    let rows_to_read = if collect_market_history { row_count } else { 1 };
-                    for trade in rows.take(rows_to_read) {
-                        Self::ensure_trades_packet_time_shift(
-                            decoded.base_time,
-                            trade.time_delta_ms,
-                            history_now_time_days,
-                            &mut packet_time_shift,
-                        );
-                        if collect_market_history {
-                            history_trade_rows.push(MarketHistoryTradeInput {
-                                time_delta_ms: trade.time_delta_ms,
-                                price: trade.price,
-                                qty: trade.qty,
-                            });
-                        }
-                    }
-                    let history_len = history_trade_rows.len() - history_start;
-                    if collect_market_history && history_len > 0 {
-                        history_sections.push(MarketHistoryStreamSection {
-                            market_name: market.name_arc(),
-                            kind: MarketHistoryStreamSectionKind::Liquidations,
-                            start: history_start,
-                            len: history_len,
-                        });
-                    }
+                    add_section(market, kind, start, history_mm_order_rows.len() - start, route);
                 }
                 TradeSectionRef::WatcherFills {
                     market_index,
@@ -319,17 +296,35 @@ impl EventDispatcher {
                 }
             }
         }
-        if let (Some(handle), Some(now_time)) = (&self.market_history, history_now_time_days) {
-            if !history_sections.is_empty() {
-                handle.send_stream_batch(MarketHistoryStreamBatch {
-                    base_time: decoded.base_time,
-                    time_shift: TradesPacketTimeShift::from_shift(packet_time_shift),
-                    now_time,
-                    sections: history_sections,
-                    trade_rows: history_trade_rows,
-                    mm_order_rows: history_mm_order_rows,
+        if history_sections.is_empty() {
+            return;
+        }
+        let Some(now_time) = history_now_time_days else { return };
+        let batch = MarketHistoryStreamBatch {
+            base_time: decoded.base_time,
+            time_shift: TradesPacketTimeShift::from_shift(packet_time_shift),
+            now_time,
+            sections: history_sections,
+            trade_rows: history_trade_rows,
+            mm_order_rows: history_mm_order_rows,
+        };
+        #[cfg(feature = "trade-feed")]
+        if publish {
+            if let Some(crate::state::TradeStorageScope::Feed(plan)) = self.trade_storage_scope.as_deref() {
+                let data = std::sync::Arc::new(batch);
+                if store {
+                    if let Some(handle) = &self.market_history {
+                        handle.send_shared_batch(data.clone());
+                    }
+                }
+                plan.publish(crate::TradeBatch {
+                    data, resend: _resend, gap_before: std::mem::take(&mut self.trades.feed_gap),
                 });
+                return;
             }
+        }
+        if let Some(handle) = &self.market_history {
+            handle.send_stream_batch(batch);
         }
     }
 
@@ -338,6 +333,7 @@ impl EventDispatcher {
         &mut self,
         decoded: &DecodedTradesPacket<'_>,
         effects: crate::state::TradesPacketEffects,
+        resend: bool,
         now_ms: i64,
         history_now_time_days: Option<f64>,
         utc_offset_minutes: Option<i64>,
@@ -346,7 +342,7 @@ impl EventDispatcher {
         let mut applied_sections = false;
         for effect in effects.iter() {
             if matches!(&effect, TradesPacketEffect::Apply) && !applied_sections {
-                self.apply_known_trades_sections(decoded, Some(now_ms), history_now_time_days, utc_offset_minutes, out);
+                self.apply_known_trades_sections(decoded, resend, Some(now_ms), history_now_time_days, utc_offset_minutes, out);
                 applied_sections = true;
             }
             match effect {

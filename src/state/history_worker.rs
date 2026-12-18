@@ -71,6 +71,10 @@ pub(crate) struct MarketHistoryLastPriceBatch {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MarketHistoryStreamSection {
+    #[cfg(feature = "trade-feed")]
+    pub(crate) feed: bool,
+    #[cfg(feature = "trade-feed")]
+    pub(crate) store: bool,
     /// Stable market identity resolved by the protocol owner while the current
     /// server-index map is known to be fresh.
     pub(crate) market_name: Arc<str>,
@@ -148,6 +152,8 @@ enum MarketHistoryCommand {
         reply: mpsc::SyncSender<Option<RollingTradeVolumeSnapshot>>,
     },
     StreamBatch(MarketHistoryStreamBatch),
+    #[cfg(feature = "trade-feed")]
+    SharedBatch(Arc<MarketHistoryStreamBatch>),
     LastPriceBatch(MarketHistoryLastPriceBatch),
     CandlesSnapshot {
         now_time: MoonTime,
@@ -390,6 +396,11 @@ impl MarketHistoryHandle {
             .map(|read_handle| read_handle.derived_snapshot())
     }
 
+    #[cfg(feature = "trade-feed")]
+    pub(crate) fn send_shared_batch(&self, batch: Arc<MarketHistoryStreamBatch>) {
+        let _ = self.tx.send(MarketHistoryCommand::SharedBatch(batch));
+    }
+
     /// Queue one decoded trades packet for retained-history storage.
     ///
     /// The channel is intentionally unbounded: retained history must not drop
@@ -508,6 +519,8 @@ fn worker_loop(
         #[cfg(any(test, feature = "diagnostics"))]
         let command_phase = match &command {
             Ok(MarketHistoryCommand::StreamBatch(_)) => ProfilePhase::HistoryStream,
+            #[cfg(feature = "trade-feed")]
+            Ok(MarketHistoryCommand::SharedBatch(_)) => ProfilePhase::HistoryStream,
             Ok(MarketHistoryCommand::LastPriceBatch(_)) => ProfilePhase::HistoryLastPrice,
             Ok(MarketHistoryCommand::CandlesSnapshot { .. }) => ProfilePhase::HistoryCandles,
             _ => ProfilePhase::HistoryOther,
@@ -616,7 +629,12 @@ fn handle_worker_command(
         }
         Ok(MarketHistoryCommand::StreamBatch(batch)) => {
             *last_now_time = moon_time_from_delphi_days(batch.now_time);
-            process_stream_batch(registry, batch);
+            process_stream_batch(registry, &batch);
+        }
+        #[cfg(feature = "trade-feed")]
+        Ok(MarketHistoryCommand::SharedBatch(batch)) => {
+            *last_now_time = moon_time_from_delphi_days(batch.now_time);
+            process_stream_batch(registry, &batch);
         }
         Ok(MarketHistoryCommand::LastPriceBatch(batch)) => {
             *last_now_time = moon_time_from_delphi_days(batch.now_time);
@@ -719,10 +737,14 @@ fn process_last_price_batch(
     }
 }
 
-fn process_stream_batch(registry: &mut MarketHistoryRegistry, batch: MarketHistoryStreamBatch) {
+fn process_stream_batch(registry: &mut MarketHistoryRegistry, batch: &MarketHistoryStreamBatch) {
     let mut time_shift = batch.time_shift;
 
-    for section in batch.sections {
+    for section in &batch.sections {
+        #[cfg(feature = "trade-feed")]
+        if !section.store {
+            continue;
+        }
         match section.kind {
             MarketHistoryStreamSectionKind::FuturesTrades => {
                 let Some(store) = registry.get_mut(section.market_name.as_ref()) else {

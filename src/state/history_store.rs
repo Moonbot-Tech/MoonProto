@@ -66,15 +66,6 @@ struct MarketHistoryReadState {
 }
 
 impl MarketHistoryReadHandle {
-    fn new(readers: MarketHistoryReaders) -> Self {
-        Self {
-            inner: Arc::new(RwLock::new(MarketHistoryReadState {
-                readers,
-                ..MarketHistoryReadState::default()
-            })),
-        }
-    }
-
     pub(crate) fn readers(&self) -> MarketHistoryReaders {
         self.inner.read().readers.clone()
     }
@@ -99,6 +90,10 @@ impl MarketHistoryReadHandle {
 }
 
 pub(crate) struct MarketHistoryStore {
+    #[cfg(feature = "trade-feed")]
+    chart: bool,
+    #[cfg(feature = "trade-feed")]
+    live_analytics: bool,
     futures_trades: Option<SeqRingWriter<TradeHistoryRow>>,
     spot_trades: Option<SeqRingWriter<TradeHistoryRow>>,
     liquidations: Option<SeqRingWriter<TradeHistoryRow>>,
@@ -138,56 +133,32 @@ pub(crate) struct MarketHistoryStore {
 impl MarketHistoryStore {
     #[cfg(test)]
     pub(crate) fn new(config: MarketHistoryConfig) -> Self {
-        Self::new_with_eps_profile(config, EpsProfile::default())
+        Self::new_with_eps_profile(config, EpsProfile::default(), true)
     }
 
     pub(crate) fn new_with_eps_profile(
         config: MarketHistoryConfig,
         eps_profile: EpsProfile,
+        chart: bool,
     ) -> Self {
-        let (futures_trades, futures_reader) =
-            optional_ring::<TradeHistoryRow>(config.futures_trades_capacity);
-        let (spot_trades, spot_reader) =
-            optional_ring::<TradeHistoryRow>(config.spot_trades_capacity);
-        let (liquidations, liq_reader) =
-            optional_ring::<TradeHistoryRow>(config.liquidation_capacity);
-        let (mm_orders, mm_reader) = optional_ring::<MMOrderHistoryRow>(config.mm_orders_capacity);
-        // Companion ring shares the MM-order capacity so the two rings push and
-        // evict in lockstep (Delphi single-`FSize` `TStreamableRingBuffer<T, T2>`).
-        let (mm_order_companion, mm_companion_reader) =
-            optional_ring::<MMOrderCompanionData>(config.mm_orders_capacity);
-        let (last_prices, last_reader) =
-            optional_ring::<LastPricePoint>(config.last_price_capacity);
-        let (mark_prices, mark_reader) =
-            optional_ring::<MarkPricePoint>(config.last_price_capacity);
-        let (mini_candles, mini_reader) = optional_ring::<MiniCandle>(config.mini_candles_capacity);
         let (candles_5m, candles_reader) = optional_ring::<Candle5mRow>(config.candles_5m_capacity);
 
-        let readers = MarketHistoryReaders {
-            futures_trades: futures_reader,
-            spot_trades: spot_reader,
-            liquidations: liq_reader,
-            mm_orders: mm_reader,
-            mm_order_companion: mm_companion_reader,
-            last_prices: last_reader,
-            mark_prices: mark_reader,
-            mini_candles: mini_reader,
-            candles_5m: candles_reader,
-        };
-        let read_handle = MarketHistoryReadHandle::new(readers.clone());
-
-        Self {
-            futures_trades,
-            spot_trades,
-            liquidations,
-            mm_orders,
-            mm_order_companion,
-            last_prices,
-            mark_prices,
-            mini_candles,
+        let mut store = Self {
+            #[cfg(feature = "trade-feed")]
+            chart,
+            #[cfg(feature = "trade-feed")]
+            live_analytics: false,
+            futures_trades: None,
+            spot_trades: None,
+            liquidations: None,
+            mm_orders: None,
+            mm_order_companion: None,
+            last_prices: None,
+            mark_prices: None,
+            mini_candles: None,
             candles_5m,
-            readers,
-            read_handle,
+            readers: MarketHistoryReaders { candles_5m: candles_reader, ..Default::default() },
+            read_handle: MarketHistoryReadHandle::default(),
             evicted_futures_for_compaction: Vec::new(),
             futures_archive_end: None,
             mini_scratch: Vec::new(),
@@ -209,7 +180,30 @@ impl MarketHistoryStore {
             deltas_by_trades: false,
             #[cfg(test)]
             last_refresh_work: derived::DerivedRefreshWork::default(),
-        }
+        };
+        store.configure_chart(config, chart);
+        store
+    }
+
+    // The history worker owns all writers. Old readers keep their original
+    // allocation. Sealed candles and rolling statistics survive chart changes.
+    fn configure_chart(&mut self, cfg: MarketHistoryConfig, chart: bool) {
+        #[cfg(feature = "trade-feed")]
+        { self.chart = chart; }
+        let depth = |n| if chart { n } else { 0 };
+        let r = &mut self.readers;
+        (self.futures_trades, r.futures_trades) = optional_ring(depth(cfg.futures_trades_capacity));
+        (self.spot_trades, r.spot_trades) = optional_ring(depth(cfg.spot_trades_capacity));
+        (self.liquidations, r.liquidations) = optional_ring(depth(cfg.liquidation_capacity));
+        (self.mm_orders, r.mm_orders) = optional_ring(depth(cfg.mm_orders_capacity));
+        (self.mm_order_companion, r.mm_order_companion) = optional_ring(depth(cfg.mm_orders_capacity));
+        (self.last_prices, r.last_prices) = optional_ring(depth(cfg.last_price_capacity));
+        (self.mark_prices, r.mark_prices) = optional_ring(depth(cfg.last_price_capacity));
+        (self.mini_candles, r.mini_candles) = optional_ring(depth(cfg.mini_candles_capacity));
+        self.evicted_futures_for_compaction = Vec::new();
+        self.mini_scratch = Vec::new();
+        self.futures_archive_end = None;
+        self.read_handle.inner.write().readers = r.clone();
     }
 
     pub(crate) fn set_eps_profile(&mut self, eps_profile: EpsProfile) {
@@ -400,16 +394,24 @@ impl MarketHistoryStore {
             cmp_trade_row,
         );
 
-        self.rolling_volumes = RollingTradeVolumes::default();
-        for row in &futures {
-            self.rolling_volumes
-                .add_trade_with_quantity(*row, row.quantity());
-        }
-        self.rolling_volumes_publish_dirty = true;
-        self.rolling_last_price_ranges = RollingPriceRanges::default();
-        for row in &prices {
-            self.rolling_last_price_ranges
-                .add_price(row.time, row.current);
+        // A chart may be much younger than the screener's rolling windows.
+        // Its archive must not erase live data from before the chart opened.
+        #[cfg(feature = "trade-feed")]
+        let rebuild = !self.live_analytics;
+        #[cfg(not(feature = "trade-feed"))]
+        let rebuild = true;
+        if rebuild {
+            self.rolling_volumes = RollingTradeVolumes::default();
+            for row in &futures {
+                self.rolling_volumes
+                    .add_trade_with_quantity(*row, row.quantity());
+            }
+            self.rolling_volumes_publish_dirty = true;
+            self.rolling_last_price_ranges = RollingPriceRanges::default();
+            for row in &prices {
+                self.rolling_last_price_ranges
+                    .add_price(row.time, row.current);
+            }
         }
         self.evicted_futures_for_compaction.clear();
         self.trade_analytics_dirty = true;
@@ -500,11 +502,20 @@ impl MarketHistoryStore {
             current: current as f32,
             time: real_time,
         };
+        #[cfg(feature = "trade-feed")]
+        if self.live_analytics {
+            self.record_last_price(row);
+            return self.last_prices.as_mut().map(|ring| ring.push(row));
+        }
         let seq = self.last_prices.as_mut()?.push(row);
+        self.record_last_price(row);
+        Some(seq)
+    }
+
+    fn record_last_price(&mut self, row: LastPricePoint) {
         self.last_price_analytics_dirty |= self.rolling_last_price_ranges
             .add_price(row.time, row.current);
         self.last_price_received_since_refresh = true;
-        Some(seq)
     }
 
     pub(crate) fn append_mark_price(
@@ -531,12 +542,16 @@ impl MarketHistoryStore {
             return None;
         }
         let seq = self.push_retained_futures_trade(row)?;
+        self.record_trade(row);
+        Some(seq)
+    }
+
+    fn record_trade(&mut self, row: TradeHistoryRow) {
         let quantity = row.quantity();
         self.rolling_volumes.add_trade_with_quantity(row, quantity);
         self.rolling_volumes_publish_dirty = true;
         self.trade_analytics_dirty = true;
         self.update_current_candle_from_trade(row, row.price * quantity);
-        Some(seq)
     }
 
     // parity: MoonBot MoonProtoEngine.pas:ProcessTradesStream (futures section -> m.FuturesTrades)
@@ -550,6 +565,15 @@ impl MarketHistoryStore {
         time_shift: &mut TradesPacketTimeShift,
     ) -> MoonTime {
         let time = time_shift.shifted_time(base_time, time_delta_ms, now_time);
+        #[cfg(feature = "trade-feed")]
+        if self.live_analytics {
+            let row = TradeHistoryRow { time, price, qty };
+            if self.futures_archive_end.is_none_or(|cut| time > cut) {
+                self.push_retained_futures_trade(row);
+            }
+            self.record_trade(row);
+            return time;
+        }
         self.append_futures_trade(TradeHistoryRow { time, price, qty });
         time
     }

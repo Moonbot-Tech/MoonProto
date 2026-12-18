@@ -235,7 +235,7 @@ cargo test --test integration_smoke -- --ignored --nocapture
 
 ```powershell
 $env:MOONPROTO_FIRETEST_PROFILE = "quick"
-cargo test --release --features diagnostics --test fire_test fire_test_active_library_health -- --exact --ignored --nocapture
+cargo test --release --features diagnostics,trade-feed --test fire_test fire_test_active_library_health -- --exact --ignored --nocapture
 ```
 
 - **Quick profile** (< 30 s, one client) — connect / AuthDone / InitDone, base/auth checks, markets & server-index map, strategy schema, core CPU/memory/core-count telemetry, startup news/tags, trades & orderbook subscriptions, retained trades/price/history, MarkPrice + funding/balance/order UI state, `ParseFailed == 0`, and PMTU/CPU gates.

@@ -5189,3 +5189,6 @@ fn duplicate_resend_drives_recovery_without_an_applied_event() {
     assert!(!out.iter().any(|e| matches!(e, Event::Trade(TradesEvent::Applied { .. }))));
     assert!(actions.iter().any(|a| matches!(a, ActiveAction::TradesResend { .. })));
 }
+
+#[cfg(feature = "trade-feed")]
+mod trade_feed;

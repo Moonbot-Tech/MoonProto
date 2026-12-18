@@ -67,19 +67,6 @@ impl MarketHistoryRegistry {
         self.stores.get_mut(market_name)
     }
 
-    fn insert_configured_market(
-        &mut self,
-        market_name: SharedMarketName,
-    ) -> &mut MarketHistoryStore {
-        let deltas_by_trades = self.deltas_by_trades;
-        self.stores.entry(market_name).or_insert_with(|| {
-            let mut store =
-                MarketHistoryStore::new_with_eps_profile(self.default_config, self.eps_profile);
-            store.set_deltas_by_trades(deltas_by_trades);
-            store
-        })
-    }
-
     pub(crate) fn configure_markets<S>(
         &mut self,
         market_names: &[S],
@@ -104,7 +91,24 @@ impl MarketHistoryRegistry {
         }
         self.stores.retain(|name, _| desired.contains(name));
         for name in desired {
-            self.insert_configured_market(name);
+            #[cfg(feature = "trade-feed")]
+            let chart = scope.chart(&name);
+            #[cfg(not(feature = "trade-feed"))]
+            let chart = true;
+            #[cfg(feature = "trade-feed")]
+            let live = matches!(scope, TradeStorageScope::Feed(feed) if feed.analytics(&name));
+            let _store = self.stores.entry(name).or_insert_with(|| {
+                let mut store = MarketHistoryStore::new_with_eps_profile(self.default_config, self.eps_profile, chart);
+                store.set_deltas_by_trades(self.deltas_by_trades);
+                store
+            });
+            #[cfg(feature = "trade-feed")]
+            {
+                if _store.chart != chart {
+                    _store.configure_chart(self.default_config, chart);
+                }
+                _store.live_analytics = live;
+            }
         }
         self.stores.len()
     }

@@ -32,6 +32,10 @@ pub(super) enum RuntimeCommand {
         want_mm: bool,
         markets: Vec<String>,
     },
+    #[cfg(feature = "trade-feed")]
+    SubscribeFeed(crate::trade_feed::FeedScope),
+    #[cfg(feature = "trade-feed")]
+    TradeCharts(std::collections::BTreeSet<String>),
     UnsubscribeAllTrades,
     SubscribeCandles {
         markets: Vec<String>,
@@ -259,6 +263,10 @@ impl RuntimeCommand {
             Self::UnsubscribeAllOrderBooks => (5, 0),
             Self::SubscribeAllTrades(_) => (6, 0),
             Self::SubscribeTradesFor { markets, .. } => (7, markets.len()),
+            #[cfg(feature = "trade-feed")]
+            Self::SubscribeFeed(_) => (7, 0),
+            #[cfg(feature = "trade-feed")]
+            Self::TradeCharts(markets) => (7, markets.len()),
             Self::UnsubscribeAllTrades => (8, 0),
             Self::SubscribeCandles { markets, .. } => (9, markets.len()),
             Self::UnsubscribeCandles(markets) => (10, markets.len()),

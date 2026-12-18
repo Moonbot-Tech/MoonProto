@@ -253,3 +253,116 @@ fn followup_retained_rows_benchmark() {
         assert_eq!(count, 256);
     }
 }
+
+
+// One run includes dispatch, the history writer and the consumer. Keep the same
+// packet sequence and flush interval when comparing builds and storage modes.
+#[test]
+#[ignore = "release benchmark, --nocapture --test-threads=1"]
+fn live_rows_benchmark() {
+    const MARKETS: u16 = 128;
+    let names: Vec<_> = (0..MARKETS).map(|i| format!("M{i}USDT")).collect();
+    let mut d = EventDispatcher::new();
+    d.markets.apply_markets_list(crate::commands::market::MarketsListResponse {
+        markets: names.iter().enumerate().map(|(i, n)| crate::state::markets::mk_market(n, i as u16)).collect(),
+        corr_markets: vec![],
+    });
+    let cfg = crate::state::MarketHistoryConfig::from_total_memory_bytes(32_000_000_000, names.len());
+    let worker = MarketHistoryWorker::spawn(cfg);
+    d.set_market_history_handle(worker.handle());
+    let mode = std::env::var("MP_ROWS_BENCH").unwrap_or_default();
+    let scope = if mode == "selected" {
+        TradeStorageScope::from_markets(&names[..4])
+    } else {
+        TradeStorageScope::All
+    };
+    #[cfg(feature = "trade-feed")]
+    let (scope, reader) = if matches!(mode.as_str(), "feed" | "screener" | "both") {
+        let kinds = crate::TradeRowKinds::TRADES | crate::TradeRowKinds::MM_ORDERS;
+        let cfg = crate::TradeFeedConfig::new(kinds, 256.try_into().unwrap());
+        let cfg = if mode == "screener" { cfg.with_analytics() } else { cfg };
+        let (mut plan, reader) = crate::trade_feed::FeedScope::new(cfg);
+        let charts = match mode.as_str() { "both" => names.len(), "screener" => 4, _ => 0 };
+        plan.charts.extend(names[..charts].iter().cloned());
+        (TradeStorageScope::Feed(plan), Some(reader))
+    } else {
+        (scope, None)
+    };
+    d.set_trade_storage_intent(Some(&crate::client::TradeStorageIntent {
+        scope: Arc::new(scope), retain_mm_orders: true,
+    }), 45000.0);
+    let mut frames = Vec::new();
+    for base in (0..MARKETS).step_by(8) {
+        let mut p = 45000.0f64.to_le_bytes().to_vec();
+        p.extend_from_slice(&0u16.to_le_bytes());
+        for idx in base..base + 8 {
+            p.extend_from_slice(&idx.to_le_bytes());
+            p.push(8);
+            for r in 0..8i16 {
+                p.extend_from_slice(&r.to_le_bytes());
+                p.extend_from_slice(&(100.0 + r as f32).to_le_bytes());
+                p.extend_from_slice(&1.0f32.to_le_bytes());
+            }
+            p.extend_from_slice(&(idx | 0x4000).to_le_bytes());
+            p.push(1);
+            p.extend_from_slice(&0i16.to_le_bytes());
+            p.extend_from_slice(&125.0f32.to_le_bytes());
+            p.extend_from_slice(&1.25f32.to_le_bytes());
+            p.extend_from_slice(&[7; 20]);
+        }
+        p.push(2);
+        frames.push(p);
+    }
+    let mut out = Vec::with_capacity(8);
+    let now = crate::MoonTime::from_delphi_days(45000.0).unwrap();
+    let mut seq = 0u16;
+    let read_tapes: Vec<_> = if mode == "read" {
+        names.iter().map(|name| worker.readers(name).unwrap()).collect()
+    } else {
+        Vec::new()
+    };
+    measure("live_rows_256_packets", 10, || {
+        for i in 0..256 {
+            let packet = &mut frames[i % 16];
+            seq += 1;
+            packet[8..10].copy_from_slice(&seq.to_le_bytes());
+            out.clear();
+            assert!(d.client_new_data_trades_stream(packet, 1000, Some(45000.0), Some(0), &mut out));
+            black_box(&out);
+        }
+        assert!(worker.flush(now));
+        for r in &read_tapes {
+            r.futures_trades.as_ref().unwrap().with_last(128, |s| s.for_each(|t| { black_box(*t); }));
+            r.mm_orders.as_ref().unwrap().with_last(16, |s| s.for_each(|t| { black_box(*t); }));
+            r.mm_order_companion.as_ref().unwrap().with_last(16, |s| s.for_each(|t| { black_box(*t); }));
+        }
+        #[cfg(feature = "trade-feed")]
+        if let Some(reader) = &reader {
+            let mut count = 0;
+            while let Some(batch) = reader.try_recv() {
+                assert!(!batch.gap_before);
+                for section in batch.sections() {
+                    for row in section.rows() {
+                        match row {
+                            crate::TradeRow::Trade(row) => { black_box(row); }
+                            crate::TradeRow::MarketMaker { time, volume, q, companion } => {
+                                black_box((time, volume, q));
+                                black_box(companion);
+                            }
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            assert_eq!(count, 256 * 72);
+        }
+    });
+    if mode == "feed" {
+        assert!(worker.readers(&names[0]).is_none());
+    } else {
+        let r = worker.readers(&names[0]).unwrap();
+        assert_eq!(r.futures_trades.unwrap().bounds().len, 32_000);
+        assert_eq!(r.mm_orders.unwrap().bounds().len, 4_000);
+    }
+    println!("live_rows mode={mode} packets={seq} trades={} mm={}", u32::from(seq)*64, u32::from(seq)*8);
+}

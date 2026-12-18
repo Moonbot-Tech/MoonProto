@@ -280,6 +280,22 @@ impl ClientSender {
         )
     }
 
+    #[cfg(feature = "trade-feed")]
+    pub(crate) fn subscribe_feed(&self, feed: crate::trade_feed::FeedScope) {
+        if let Err(e) = self.try_subscribe_trades_with_scope(feed.wants_mm(), crate::state::TradeStorageScope::Feed(feed)) {
+            log::warn!(target: "moonproto::client", "subscribe_trade_feed dropped: {e}");
+        }
+    }
+
+    #[cfg(feature = "trade-feed")]
+    pub(crate) fn set_trade_charts(&self, charts: std::collections::BTreeSet<String>) {
+        let mut registry = self.shared.subscription_registry.lock();
+        if let crate::state::TradeStorageScope::Feed(feed) = &mut registry.trades_storage_scope {
+            feed.charts = charts;
+            self.shared.refresh_subscription_summary(&registry);
+        }
+    }
+
     fn try_subscribe_trades_with_scope(
         &self,
         want_mm: bool,
@@ -319,6 +335,10 @@ impl ClientSender {
         {
             let mut registry = self.shared.subscription_registry.lock();
             registry.all_trades_intent = AllTradesIntent::Unsubscribed;
+            #[cfg(feature = "trade-feed")]
+            if matches!(registry.trades_storage_scope, crate::state::TradeStorageScope::Feed(_)) {
+                registry.trades_storage_scope = crate::state::TradeStorageScope::All;
+            }
             self.shared.refresh_subscription_summary(&registry);
         }
         if self.domain_ready_for_typed_send() {

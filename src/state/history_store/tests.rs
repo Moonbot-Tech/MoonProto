@@ -1706,3 +1706,38 @@ fn derived_refresh_full_rings_cpu_benchmark() {
         publish_component_wall.as_micros() / COMPONENT_PASSES as u128,
     );
 }
+
+#[cfg(feature = "trade-feed")]
+#[test]
+fn trade_feed_matches_full_statistics_across_chart_transitions() {
+    let config = MarketHistoryConfig::from_total_memory_bytes(32 * GB, 1);
+    let mut full = MarketHistoryStore::new(config);
+    let mut light = MarketHistoryStore::new_with_eps_profile(config, EpsProfile::default(), false);
+    light.live_analytics = true;
+    let now = 45000.;
+    let sealed = [12., 7., 2.].map(|age| Candle5mRow {
+        open: 90., close: 100., low: 80., high: 120., volume: 1000., time: mt(now - age / 1440.),
+    });
+    for store in [&mut full, &mut light] {
+        store.replace_candles_5m_from_snapshot(&sealed, mt(now));
+    }
+    for i in 0..20 {
+        if i == 6 || i == 14 {
+            light.configure_chart(config, i == 6);
+        }
+        let price = 100. + f64::from(i);
+        let days = now + f64::from(i) / 86400.;
+        for store in [&mut full, &mut light] {
+            store.append_futures_stream_trade(days, 0, days, price as f32, -2., &mut TradesPacketTimeShift::new());
+            store.append_last_price(price, mt(days), 99., 100., true, false);
+            store.set_deltas_by_trades(i > 15);
+            store.refresh_derived_analytics(mt(days));
+        }
+        assert_eq!(light.derived_snapshot(), full.derived_snapshot());
+    }
+    let stats = light.derived_snapshot();
+    assert!(stats.trade_volumes.one_minute.total_value() > 0.);
+    assert!(stats.last_price_deltas.one_minute > 0.);
+    assert!(stats.trade_deltas.one_minute > 0.);
+    assert!(stats.candle_volumes.one_hour > 0.);
+}

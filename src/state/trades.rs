@@ -51,6 +51,8 @@ fn materialize_packet_effects(effects: TradesPacketEffects, pkt: TradesPacket) -
 /// TradesStream sequence/gap recovery state.
 #[derive(Debug, Clone)]
 pub(crate) struct TradesState {
+    #[cfg(feature = "trade-feed")]
+    pub(crate) feed_gap: bool,
     buckets: [GapBucket; MAX_GAP_BUCKETS],
     used_buckets: usize,
     last_packet_num: u16,
@@ -76,6 +78,8 @@ impl TradesState {
         Self {
             buckets: std::array::from_fn(|_| GapBucket::default()),
             used_buckets: 0,
+            #[cfg(feature = "trade-feed")]
+            feed_gap: false,
             last_packet_num: 0,
             last_packet_time_ms: 0,
             trades_started: false,
@@ -86,6 +90,10 @@ impl TradesState {
     }
 
     fn reset_gap_buckets(&mut self, now_ms: i64) {
+        #[cfg(feature = "trade-feed")]
+        if self.trades_started {
+            self.feed_gap = true;
+        }
         for b in self.buckets.iter_mut() {
             b.active = false;
         }
