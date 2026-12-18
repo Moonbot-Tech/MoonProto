@@ -53,22 +53,52 @@ pub enum CandlesSnapshotEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarketHistoryTicket {
     pub market: String,
-    request_id: u64,
+    request: std::sync::Arc<ChartRequest>,
+}
+
+// Keep the result on the cold request. Adding fields to the largest event
+// would also increase the queue footprint of every unrelated trade and order.
+#[derive(Debug, PartialEq, Eq)]
+struct ChartRequest {
+    id: u64,
+    heatmap: Option<std::sync::OnceLock<usize>>,
 }
 
 impl MarketHistoryTicket {
+    #[cfg(test)]
     pub(crate) fn new(market: String, request_id: u64) -> Self {
-        Self { market, request_id }
+        Self::chart(market, request_id, false)
+    }
+
+    pub(crate) fn chart(market: String, id: u64, heatmap: bool) -> Self {
+        let request = ChartRequest { id, heatmap: heatmap.then(std::sync::OnceLock::new) };
+        Self { market, request: std::sync::Arc::new(request) }
+    }
+
+    pub(crate) fn wants_heatmap(&self) -> bool {
+        self.request.heatmap.is_some()
+    }
+
+    pub(crate) fn complete_heatmap(&self, count: Option<usize>) {
+        if let (Some(result), Some(count)) = (&self.request.heatmap, count) {
+            let _ = result.set(count);
+        }
+    }
+
+    /// After Ready, the number of completed heat map groups received before
+    /// merging. Some(0) means an available empty map. None means no section.
+    pub fn heatmap_rows(&self) -> Option<usize> {
+        self.request.heatmap.as_ref()?.get().copied()
     }
 
     /// Application-level request identity. Wire retries keep this value while
     /// using a fresh protocol UID.
     pub fn id(&self) -> u64 {
-        self.request_id
+        self.request.id
     }
 }
 
-/// Row counts for the four sections of a market chart archive.
+/// Counts for the four standard chart sections. See [`MarketHistoryTicket::heatmap_rows`] for the optional map.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MarketHistoryCounts {
     pub futures_trades: usize,

@@ -865,6 +865,7 @@ impl MoonClient {
         &self,
         market: String,
         method: EngineMethod,
+        heatmap: bool,
     ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
         let request_id = loop {
             let value = rand::random::<u64>();
@@ -872,7 +873,7 @@ impl MoonClient {
                 break value;
             }
         };
-        let ticket = crate::state::MarketHistoryTicket::new(market, request_id);
+        let ticket = crate::state::MarketHistoryTicket::chart(market, request_id, heatmap);
         self.send_no_reply(RuntimeCommand::MarketHistory(ticket.clone(), method))?;
         Ok(ticket)
     }
@@ -1387,6 +1388,10 @@ mod tests {
         assert!(client.snapshot().is_none());
         assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::SubscribeTradesFor { want_mm: false, .. }));
         assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::MarketHistory(queued, EngineMethod::RequestMarketHistory) if queued == ticket));
+        assert!(!ticket.wants_heatmap());
+        let map = client.history().request_chart_with_heatmap("BTCUSDT").unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::MarketHistory(queued, EngineMethod::RequestMarketHistory)
+            if queued == map && queued.wants_heatmap()));
         let manual = client.history().request_server_chart("BTCUSDT").unwrap();
         assert_ne!(manual.id(), ticket.id());
         assert!(matches!(rx.try_recv().unwrap(), RuntimeCommand::MarketHistory(queued, EngineMethod::RequestServerChart) if queued == manual));

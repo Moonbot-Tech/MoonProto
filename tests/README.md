@@ -280,6 +280,14 @@ used on `/`, as in `df /`) in the core health summary. An unavailable reading
 appears as `n/a`. A measured zero appears as `0%`. The general health check
 does not wait for a disk sample.
 
+Run the read-only heat map check to compare a plain chart with two requests
+for completed Hyperliquid groups. The test reports availability and verifies
+the retained order and taker positions when the core supplies the map.
+
+```powershell
+cargo test --release --features diagnostics --test fire_test fire_test_chart_heatmap -- --exact --ignored --nocapture
+```
+
 To require both readings on a Linux core with [disk telemetry](../docs/events.md),
 run this read-only check. It allows 25 seconds after connection for the first
 complete sample and checks that the event and retained snapshot agree.

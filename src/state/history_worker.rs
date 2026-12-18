@@ -161,7 +161,8 @@ enum MarketHistoryCommand {
     },
     MarketArchive {
         market_name: String,
-        archive: crate::commands::market_history::MarketHistoryArchive,
+        // Keep optional archive sections out of the queue slot used by every live packet.
+        archive: Box<crate::commands::market_history::MarketHistoryArchive>,
         now_time: MoonTime,
         reply: mpsc::SyncSender<Result<crate::state::MarketHistoryApplySummary, String>>,
     },
@@ -305,7 +306,7 @@ impl MarketHistoryHandle {
         self.tx
             .send(MarketHistoryCommand::MarketArchive {
                 market_name,
-                archive,
+                archive: Box::new(archive),
                 now_time,
                 reply: reply_tx,
             })

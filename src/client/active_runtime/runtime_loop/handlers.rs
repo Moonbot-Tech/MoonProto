@@ -522,7 +522,8 @@ fn schedule_market_history(
         });
         return;
     }
-    let (uid, rx, progress) = client.api_request_market_history_async_registered(&ticket.market, method);
+    let (uid, rx, progress) =
+        client.api_request_market_history_async_registered(&ticket.market, method, ticket.wants_heatmap());
     pending.push(PendingMarketHistory {
         ticket,
         method,

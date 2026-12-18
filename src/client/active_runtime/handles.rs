@@ -1775,7 +1775,24 @@ impl MoonHistory<'_> {
         &self,
         market: impl Into<String>,
     ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
-        self.client.request_market_history(market.into(), EngineMethod::RequestMarketHistory)
+        self.client.request_market_history(market.into(), EngineMethod::RequestMarketHistory, false)
+    }
+
+    /// Include completed Hyperliquid heat map groups in the core chart request (MoonBot 7.77 A1).
+    /// After Ready, check `ticket.heatmap_rows()` and restart both MM ring cursors.
+    pub fn request_chart_with_heatmap(
+        &self,
+        market: impl Into<String>,
+    ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
+        self.client.request_market_history(market.into(), EngineMethod::RequestMarketHistory, true)
+    }
+
+    /// Request a chart including its heat map by retained market handle.
+    pub fn request_chart_with_heatmap_for(
+        &self,
+        market: &crate::state::MarketHandle,
+    ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
+        self.request_chart_with_heatmap(market.name())
     }
 
     /// Manually fetch ChartServer history through the core for a retained market.
@@ -1796,7 +1813,7 @@ impl MoonHistory<'_> {
         &self,
         market: impl Into<String>,
     ) -> Result<crate::state::MarketHistoryTicket, MoonClientError> {
-        self.client.request_market_history(market.into(), EngineMethod::RequestServerChart)
+        self.client.request_market_history(market.into(), EngineMethod::RequestServerChart, false)
     }
 }
 

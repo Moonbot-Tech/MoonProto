@@ -1741,3 +1741,65 @@ fn trade_feed_matches_full_statistics_across_chart_transitions() {
     assert!(stats.trade_deltas.one_minute > 0.);
     assert!(stats.candle_volumes.one_hour > 0.);
 }
+
+#[test]
+fn heatmap_merge_pairs_takers_preserves_multiplicity_and_handles_late_live() {
+    let mut cfg = MarketHistoryConfig::default();
+    cfg.mm_orders_capacity = 6;
+    let mut store = MarketHistoryStore::new(cfg);
+    let entry = |ms, id| {
+        let taker = [id; 20];
+        (MMOrderHistoryRow { time: MoonTime::from_unix_millis(ms), volume: -125., q: 0.25 },
+            MMOrderCompanionData { taker, color: hl_address_color(taker) })
+    };
+    let read = |s: &MarketHistoryStore| {
+        let mut base = Vec::new();
+        let mut wallets = Vec::new();
+        let a = s.readers.mm_orders.as_ref().unwrap().copy_last(6, &mut base);
+        let b = s.readers.mm_order_companion.as_ref().unwrap().copy_last(6, &mut wallets);
+        assert_eq!(a.next_seq, b.next_seq);
+        base.into_iter().zip(wallets).collect::<Vec<_>>()
+    };
+    for (row, wallet) in [entry(10, 1), entry(20, 3), entry(30, 4), entry(40, 5)] {
+        store.append_mm_order_with_companion(row, Some(wallet));
+    }
+    let mut archive = crate::commands::market_history::MarketHistoryArchive {
+        heatmap: Some(vec![entry(20, 2), entry(20, 2), entry(20, 3), entry(30, 4)]),
+        ..Default::default()
+    };
+    let expected = vec![entry(10, 1), entry(20, 2), entry(20, 2), entry(20, 3), entry(30, 4), entry(40, 5)];
+    for _ in 0..3 {
+        store.merge_market_history_archive(&archive, MoonTime::from_unix_millis(50));
+        assert_eq!(read(&store), expected);
+    }
+    let mut shift = TradesPacketTimeShift::from_shift(Some(0.));
+    let mut late = |id| store.append_mm_stream_order(25569., 30, 25569., -125., 0.25, Some([id;20]), &mut shift).1;
+    assert!(late(4).is_none());
+    assert!(late(9).is_some());
+    archive.heatmap = Some(vec![]);
+    store.merge_market_history_archive(&archive, MoonTime::from_unix_millis(50));
+    archive.heatmap = None;
+    store.merge_market_history_archive(&archive, MoonTime::from_unix_millis(50));
+    assert_eq!(read(&store), [expected[1..].to_vec(), vec![entry(30,9)]].concat());
+}
+
+#[test]
+fn delphi_heatmap_survives_retry_capacity_and_a_later_live_group() {
+    let bytes = include_bytes!("../../../tests/fixtures/chart-heatmap-v1.bin");
+    let archive = crate::commands::market_history::parse_market_history_reader(&bytes[..], bytes.len(), true).unwrap();
+    let mut store = MarketHistoryStore::new(MarketHistoryConfig { mm_orders_capacity: 4, ..Default::default() });
+    let map = archive.heatmap.as_ref().unwrap();
+    let (last, taker) = map[498];
+    store.append_mm_order_with_companion(last, Some(taker));
+    let newest = MMOrderHistoryRow { time: MoonTime::from_unix_millis(last.time.unix_millis() + 1), ..last };
+    store.append_mm_order_with_companion(newest, Some(taker));
+    for _ in 0..2 {
+        store.merge_market_history_archive(&archive, newest.time);
+        let mut orders = vec![];
+        let mut takers = vec![];
+        store.readers.mm_orders.as_ref().unwrap().copy_last(4, &mut orders);
+        store.readers.mm_order_companion.as_ref().unwrap().copy_last(4, &mut takers);
+        let pairs: Vec<_> = orders.into_iter().zip(takers).collect();
+        assert_eq!(pairs, [map[496], map[497], map[498], (newest, taker)]);
+    }
+}

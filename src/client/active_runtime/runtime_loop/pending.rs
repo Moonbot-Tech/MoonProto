@@ -121,6 +121,7 @@ pub(super) struct PendingMarketHistory {
 }
 
 pub(super) struct PendingMarketHistoryApply {
+    pub(super) heatmap_rows: Option<usize>,
     pub(super) ticket: crate::state::MarketHistoryTicket,
     pub(super) rx: mpsc::Receiver<Result<crate::state::MarketHistoryApplySummary, String>>,
 }
@@ -383,12 +384,14 @@ pub(super) fn poll_market_history(
                 }
                 #[cfg(any(test, feature = "diagnostics"))]
                 dispatcher.queue_market_history_archive(item.ticket.clone(), merged.archive.futures_trades.clone());
+                let heatmap_rows = merged.archive.heatmap.as_ref().map(Vec::len);
                 if let Some(rx) = dispatcher
                     .apply_market_history_archive_async(item.ticket.market.clone(), merged.archive)
                 {
                     pending
                         .market_history_apply
                         .push(PendingMarketHistoryApply {
+                            heatmap_rows,
                             ticket: item.ticket,
                             rx,
                         });
@@ -428,8 +431,8 @@ pub(super) fn poll_market_history(
                 let old_uid = pending.market_history[i].uid;
                 let method = pending.market_history[i].method;
                 client.pending_api.pending_market_history.remove(&old_uid);
-                let (uid, rx, progress) =
-                    client.api_request_market_history_async_registered(&market, method);
+                let heatmap = pending.market_history[i].ticket.wants_heatmap();
+                let (uid, rx, progress) = client.api_request_market_history_async_registered(&market, method, heatmap);
                 let item = &mut pending.market_history[i];
                 item.uid = uid;
                 item.rx = rx;
@@ -452,6 +455,7 @@ pub(super) fn poll_market_history(
         match pending.market_history_apply[i].rx.try_recv() {
             Ok(Ok(summary)) => {
                 let item = pending.market_history_apply.swap_remove(i);
+                item.ticket.complete_heatmap(item.heatmap_rows);
                 dispatcher.queue_market_history_event(crate::state::MarketHistoryEvent::Ready {
                     ticket: item.ticket,
                     summary,

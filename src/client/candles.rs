@@ -34,6 +34,7 @@ pub(crate) struct PartialCandles {
 }
 
 pub(crate) struct PartialMarketHistory {
+    pub(crate) heatmap: bool,
     pub(crate) method: EngineMethod,
     pub(crate) aggregator: ChunkedResponseAggregator,
     pub(crate) progress: ChunkProgress,
@@ -41,9 +42,10 @@ pub(crate) struct PartialMarketHistory {
 }
 
 impl PartialMarketHistory {
-    pub(crate) fn new(method: EngineMethod, sender: mpsc::Sender<Result<MergedMarketHistory, String>>) -> Self {
+    pub(crate) fn new(method: EngineMethod, heatmap: bool, sender: mpsc::Sender<Result<MergedMarketHistory, String>>) -> Self {
         Self {
             method,
+            heatmap,
             aggregator: ChunkedResponseAggregator::new(method.name()),
             progress: ChunkProgress::new(),
             sender,
@@ -104,6 +106,7 @@ enum ChunkedApiParseJob {
     },
     MarketHistory {
         uid: u64,
+        heatmap: bool,
         compressed: ChunkedPayload,
         sender: mpsc::Sender<Result<MergedMarketHistory, String>>,
     },
@@ -146,11 +149,13 @@ impl ChunkedApiParseQueue {
     pub(crate) fn submit_market_history(
         &self,
         uid: u64,
+        heatmap: bool,
         compressed: ChunkedPayload,
         sender: mpsc::Sender<Result<MergedMarketHistory, String>>,
     ) {
         self.submit(ChunkedApiParseJob::MarketHistory {
             uid,
+            heatmap,
             compressed,
             sender,
         });
@@ -182,10 +187,11 @@ fn process_parse_job(job: ChunkedApiParseJob) {
         } => parse_and_send_candles(uid, compressed, sender),
         ChunkedApiParseJob::MarketHistory {
             uid,
+            heatmap,
             compressed,
             sender,
         } => {
-            let parsed = parse_market_history_reader(compressed.reader(), compressed.len())
+            let parsed = parse_market_history_reader(compressed.reader(), compressed.len(), heatmap)
                 .map(|archive| MergedMarketHistory { uid, archive });
             let _ = sender.send(parsed);
         }

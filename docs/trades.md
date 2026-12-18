@@ -229,6 +229,32 @@ trades subscription before its chart request; waiting for published readers is
 not necessary. Outside the selected scope, the request fails through
 `MarketHistoryEvent::Failed`. Forgetting a pair cancels its pending request.
 
+### Hyperliquid heat map
+
+With MoonBot **7.77 A1**, use `client.history().request_chart_with_heatmap_for(&market)`
+or `request_chart_with_heatmap("BTCUSDT")` to include the core's completed
+heat map groups. Pass the exact exchange symbol. Ordinary `request_chart`
+and `request_server_chart` keep their existing behavior.
+
+After `MarketHistoryEvent::Ready` for this ticket, `ticket.heatmap_rows()`
+reports the number received before trimming to local capacity. `None` means
+the section was unavailable. `Some(0)` means an available, empty map.
+Neither removes the live entries already retained.
+
+Use normal history sizing and `TradesAndMarketMakers` for a chart that
+continues receiving live updates. Read `mm_orders` and `mm_order_companion`
+at matching positions. Restart both cursors after a populated archive.
+Each entry contains UTC time, signed USD volume (negative for sells),
+quantity and a taker with its SDK-computed color. Entries are groups of fills.
+The most recent unfinished group is excluded. The depth depends on the
+core's existing history and the client's ring capacity. Compact has no MM rings.
+
+The SDK matches overlapping groups by timestamp, taker, signed volume and
+quantity. A repeated archive preserves the multiplicity of identical groups
+within one snapshot. A late live copy matching an already retained group
+in the covered time range is skipped. There is no unique exchange fill ID
+in these rows. Archive downloads do not replay rows into the live recorder.
+
 ## Manually Download From ChartServer
 
 For an explicit **Download history** action, use MoonBot 7.73 N6 or later:

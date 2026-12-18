@@ -92,7 +92,7 @@ fn wide_mac_all_five_frames_are_bound_to_hard_session_both_directions() {
 fn wide_runtime_delivers_slow_encrypted_message_once_and_reports_only_its_data_time() {
     let (_server, mut client) = client_pair();
     let (uid, _rx, progress) = client.api_request_candles_data_async_registered();
-    let (_, _, foreign_progress) = client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
+    let (_, _, foreign_progress) = client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory, false);
     let mut dispatcher = EventDispatcher::new();
     let mut mode = RunMode::new(&mut dispatcher);
     let expected = vec![0x5a; 4096];
@@ -222,8 +222,8 @@ fn v2_requests_use_wide_even_when_small_and_wait_for_authorization() {
     client.authorized = false;
     client.ack_session32_value = 0;
     client.api_request_candles_data_async_registered();
-    client.api_request_market_history_async_registered("TEST", EngineMethod::RequestMarketHistory);
-    client.api_request_market_history_async_registered("TEST", EngineMethod::RequestServerChart);
+    client.api_request_market_history_async_registered("TEST", EngineMethod::RequestMarketHistory, false);
+    client.api_request_market_history_async_registered("TEST", EngineMethod::RequestServerChart, false);
     assert!(client.send_order_lines_request(123, Some("TEST")));
     let (queued, high, low) = client.take_send_queues_for_test();
     assert!(high.is_empty() && low.is_empty());

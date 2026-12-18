@@ -393,8 +393,9 @@ pub(crate) fn request_candles_data() -> Vec<u8> {
 }
 
 /// Request one market's chart archive from the core or ChartServer.
-pub(crate) fn request_market_history(market_name: &str, method: EngineMethod) -> Vec<u8> {
-    let mut request = build_engine_request(method, market_name, &[]);
+pub(crate) fn request_market_history(market_name: &str, method: EngineMethod, heatmap: bool) -> Vec<u8> {
+    let params: &[u8] = if heatmap && method == EngineMethod::RequestMarketHistory { &[1] } else { &[] };
+    let mut request = build_engine_request_full(method, market_name, &[], params);
     request[0] = 6;
     request
 }

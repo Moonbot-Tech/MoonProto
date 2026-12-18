@@ -3,7 +3,7 @@
 use flate2::bufread::DeflateDecoder;
 use std::io::BufRead;
 
-use crate::state::{LastPricePoint, MiniCandle, TradeHistoryRow};
+use crate::state::{hl_address_color, LastPricePoint, MiniCandle, MMOrderCompanionData, MMOrderHistoryRow, TradeHistoryRow};
 use crate::MoonTime;
 
 use super::inflate::read_inflate_to_vec;
@@ -13,6 +13,8 @@ const MARKET_HISTORY_VERSION: u8 = 1;
 const TRADE_ROW_SIZE: usize = 16;
 const MINI_CANDLE_ROW_SIZE: usize = 28;
 const LAST_PRICE_ROW_SIZE: usize = 12;
+const HEATMAP_ROW_SIZE: usize = 36;
+pub(crate) type HeatMapEntry = (MMOrderHistoryRow, MMOrderCompanionData);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct MarketHistoryArchive {
@@ -20,16 +22,18 @@ pub(crate) struct MarketHistoryArchive {
     pub(crate) mini_candles: Vec<MiniCandle>,
     pub(crate) last_prices: Vec<LastPricePoint>,
     pub(crate) liquidations: Vec<TradeHistoryRow>,
+    pub(crate) heatmap: Option<Vec<HeatMapEntry>>,
 }
 
 #[cfg(test)]
 pub(crate) fn parse_market_history_archive(compressed: &[u8]) -> Result<MarketHistoryArchive, String> {
-    parse_market_history_reader(compressed, compressed.len())
+    parse_market_history_reader(compressed, compressed.len(), false)
 }
 
 pub(crate) fn parse_market_history_reader(
     compressed: impl BufRead,
     compressed_len: usize,
+    heatmap: bool,
 ) -> Result<MarketHistoryArchive, String> {
     let mut decoder = DeflateDecoder::new(compressed);
     let raw = read_inflate_to_vec(
@@ -38,10 +42,10 @@ pub(crate) fn parse_market_history_reader(
         MAX_MARKET_HISTORY_DECOMPRESSED_BYTES,
     )
     .map_err(|err| format!("market-history DEFLATE failed: {err}"))?;
-    parse_market_history_archive_raw(&raw)
+    parse_market_history_archive_raw(&raw, heatmap)
 }
 
-fn parse_market_history_archive_raw(raw: &[u8]) -> Result<MarketHistoryArchive, String> {
+fn parse_market_history_archive_raw(raw: &[u8], heatmap: bool) -> Result<MarketHistoryArchive, String> {
     let mut pos = 0usize;
     let version = read_u8(raw, &mut pos)?;
     if version != MARKET_HISTORY_VERSION {
@@ -55,13 +59,32 @@ fn parse_market_history_archive_raw(raw: &[u8]) -> Result<MarketHistoryArchive, 
     let last_prices = read_last_prices(raw, &mut pos)?;
     let liquidations = read_trade_rows(raw, &mut pos, "liquidations")?;
 
-    // Version 1 is append-only: future positional sections may be added to the
-    // tail without making an older client reject the four sections it knows.
+    // Only the opted-in request interprets the optional tail. Other archives
+    // retain their existing forward-compatible handling of extra sections.
+    let heatmap = if heatmap && pos < raw.len() {
+        let count = read_count(raw, &mut pos, HEATMAP_ROW_SIZE, "heat map")?;
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(count).map_err(|err| format!("heat map allocation failed: {err}"))?;
+        for _ in 0..count {
+            let row = MMOrderHistoryRow {
+                time: read_time(raw, &mut pos, "heat map")?,
+                volume: read_f32(raw, &mut pos, "heat map")?.into(),
+                q: read_f32(raw, &mut pos, "heat map")?.into(),
+            };
+            let taker = take::<20>(raw, &mut pos, "heat map")?;
+            entries.push((row, MMOrderCompanionData { taker, color: hl_address_color(taker) }));
+        }
+        Some(entries)
+    } else {
+        None
+    };
+
     Ok(MarketHistoryArchive {
         futures_trades,
         mini_candles,
         last_prices,
         liquidations,
+        heatmap,
     })
 }
 
@@ -217,6 +240,50 @@ mod tests {
         assert_eq!(parsed.mini_candles[0].sell_vol, 30.0);
         assert_eq!(parsed.last_prices[0].price(), 9.5);
         assert_eq!(parsed.liquidations[0].qty, 2.0);
+    }
+
+    #[test]
+    fn requested_heatmap_distinguishes_absent_empty_and_malformed() {
+        let parse = |tail: &[u8]| {
+            let mut raw = vec![1];
+            raw.extend_from_slice(&[0; 16]);
+            raw.extend_from_slice(tail);
+            let zipped = deflate(&raw);
+            parse_market_history_reader(&zipped[..], zipped.len(), true)
+        };
+        assert!(parse(&[]).unwrap().heatmap.is_none());
+        assert_eq!(parse(&[0; 4]).unwrap().heatmap, Some(vec![]));
+        assert!(parse(&[1, 0]).is_err());
+        assert!(parse(&(-1i32).to_le_bytes()).is_err());
+        let mut bad = 1i32.to_le_bytes().to_vec();
+        bad.extend_from_slice(&[0; 35]);
+        assert!(parse(&bad).is_err());
+        bad.push(0);
+        bad[4..12].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(parse(&bad).is_err());
+    }
+
+    #[test]
+    fn completed_heatmap_groups_follow_liquidations_and_keep_coincident_takers() {
+        // Delphi Win64 ServerChartContract. A 500-slot map after wrap,
+        // one liquidation and 499 completed groups with synthetic addresses.
+        let zipped = include_bytes!("../../tests/fixtures/chart-heatmap-v1.bin");
+        let plain = parse_market_history_archive(zipped).unwrap();
+        assert!(plain.heatmap.is_none());
+        let map = parse_market_history_reader(&zipped[..], zipped.len(), true).unwrap();
+        assert_eq!(map.liquidations.len(), 1);
+        assert_eq!(map.liquidations, plain.liquidations);
+        let rows = map.heatmap.unwrap();
+        assert_eq!(rows.len(), 499);
+        assert_eq!(rows[0].0.volume, -1500.0);
+        assert_eq!(rows[0].0.q, 0.75);
+        assert_eq!(rows[0].0.time, MoonTime::from_delphi_days(46_372.875 + 1. / 256.).unwrap());
+        assert_eq!(rows[497].0.time, rows[498].0.time);
+        for (i, (_, addr)) in (3..=501).zip(rows) {
+            let taker = std::array::from_fn(|j| (i + j) as u8);
+            assert_eq!(addr.taker(), &taker);
+            assert_eq!(addr.color_argb(), hl_address_color(taker));
+        }
     }
 
     #[test]

@@ -107,6 +107,7 @@ pub(crate) struct MarketHistoryStore {
     read_handle: MarketHistoryReadHandle,
     evicted_futures_for_compaction: Vec<TradeHistoryRow>,
     futures_archive_end: Option<MoonTime>,
+    heatmap_end: MoonTime,
     mini_scratch: Vec<MiniCandle>,
     rolling_volumes: RollingTradeVolumes,
     rolling_volumes_publish_dirty: bool,
@@ -161,6 +162,7 @@ impl MarketHistoryStore {
             read_handle: MarketHistoryReadHandle::default(),
             evicted_futures_for_compaction: Vec::new(),
             futures_archive_end: None,
+            heatmap_end: MoonTime::MIN,
             mini_scratch: Vec::new(),
             rolling_volumes: RollingTradeVolumes::default(),
             rolling_volumes_publish_dirty: false,
@@ -203,6 +205,7 @@ impl MarketHistoryStore {
         self.evicted_futures_for_compaction = Vec::new();
         self.mini_scratch = Vec::new();
         self.futures_archive_end = None;
+        self.heatmap_end = MoonTime::MIN;
         self.read_handle.inner.write().readers = r.clone();
     }
 
@@ -375,6 +378,9 @@ impl MarketHistoryStore {
         now_time: MoonTime,
     ) -> crate::state::MarketHistoryApplySummary {
         let futures = self.merge_futures_archive(&archive.futures_trades);
+        if let Some(entries) = &archive.heatmap {
+            self.merge_heatmap(entries);
+        }
         let minis = merge_retained_rows(
             &mut self.mini_candles,
             self.readers.mini_candles.as_ref(),
@@ -436,6 +442,66 @@ impl MarketHistoryStore {
             #[cfg(any(test, feature = "diagnostics"))]
             apply_wall_micros: 0,
         }
+    }
+
+    fn merge_heatmap(&mut self, archive: &[crate::commands::market_history::HeatMapEntry]) {
+        let Some(last) = archive.last() else { return };
+        let (Some(orders), Some(takers)) = (&mut self.mm_orders, &mut self.mm_order_companion) else {
+            return;
+        };
+        let mut rows = Vec::new();
+        let mut addresses = Vec::new();
+        let reader = self.readers.mm_orders.as_ref().unwrap();
+        let capacity = reader.capacity();
+        reader.copy_last(capacity, &mut rows);
+        self.readers.mm_order_companion.as_ref().unwrap().copy_last(capacity, &mut addresses);
+
+        // Both sources carry the same completed groups. Match occurrences
+        // one-to-one so equal times and repeated identical groups survive.
+        let mut merged;
+        let pairs = if rows.is_empty() {
+            archive
+        } else {
+            let mut overlap = std::collections::HashMap::new();
+            let key = |row: &MMOrderHistoryRow, data: &MMOrderCompanionData| {
+                (row.time, row.volume.to_bits(), row.q.to_bits(), data.taker)
+            };
+            for (row, data) in archive {
+                *overlap.entry(key(row, data)).or_insert(0usize) += 1;
+            }
+            merged = archive.to_vec();
+            for (row, data) in rows.drain(..).zip(addresses.drain(..)) {
+                if let Some(n) = overlap.get_mut(&key(&row, &data)).filter(|n| **n > 0) {
+                    *n -= 1;
+                } else {
+                    merged.push((row, data));
+                }
+            }
+            merged.sort_by_key(|(row, _)| row.time);
+            &merged
+        };
+        for &(row, data) in &pairs[pairs.len().saturating_sub(capacity)..] {
+            rows.push(row);
+            addresses.push(data);
+        }
+        orders.replace_batch(&rows);
+        takers.replace_batch(&addresses);
+        self.heatmap_end = self.heatmap_end.max(last.0.time);
+    }
+
+    // Only late arrivals overlapping a downloaded map need an identity check.
+    fn already_in_heatmap(&self, row: MMOrderHistoryRow, taker: [u8; 20]) -> bool {
+        let (Some(orders), Some(takers)) = (&self.readers.mm_orders, &self.readers.mm_order_companion) else {
+            return false;
+        };
+        orders.with_last(orders.capacity(), |base| {
+            takers.with_last(takers.capacity(), |data| {
+                let (a, b) = base.as_slices();
+                let (c, d) = data.as_slices();
+                a.iter().chain(b).rev().zip(c.iter().chain(d).rev())
+                    .any(|(order, address)| *order == row && address.taker == taker)
+            })
+        })
     }
 
     fn merge_futures_archive(&mut self, archive: &[TradeHistoryRow]) -> Vec<TradeHistoryRow> {
@@ -647,18 +713,12 @@ impl MarketHistoryStore {
         time_shift: &mut TradesPacketTimeShift,
     ) -> (MoonTime, Option<u64>) {
         let time = time_shift.shifted_time(base_time, time_delta_ms, now_time);
-        let companion = taker.map(|taker| MMOrderCompanionData {
-            taker,
-            color: hl_address_color(taker),
-        });
-        let seq = self.append_mm_order_with_companion(
-            MMOrderHistoryRow {
-                time,
-                volume: f64::from(vol),
-                q: f64::from(q),
-            },
-            companion,
-        );
+        let row = MMOrderHistoryRow { time, volume: vol.into(), q: q.into() };
+        if time <= self.heatmap_end && taker.is_some_and(|t| self.already_in_heatmap(row, t)) {
+            return (time, None);
+        }
+        let companion = taker.map(|taker| MMOrderCompanionData { taker, color: hl_address_color(taker) });
+        let seq = self.append_mm_order_with_companion(row, companion);
         (time, seq)
     }
 

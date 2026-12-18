@@ -1700,6 +1700,7 @@ mod tests {
 
         let (tx, rx) = mpsc::sync_channel(1);
         pending.market_history_apply.push(PendingMarketHistoryApply {
+            heatmap_rows: None,
             ticket: MarketHistoryTicket::new("ETHUSDT".into(), 3),
             rx,
         });
@@ -1746,7 +1747,11 @@ mod tests {
     #[test]
     fn chart_retry_preserves_source_ticket_and_exact_market_name() {
         use crate::state::MarketHistoryTicket;
-        for method in [EngineMethod::RequestMarketHistory, EngineMethod::RequestServerChart] {
+        for (method, heatmap) in [
+            (EngineMethod::RequestMarketHistory, false),
+            (EngineMethod::RequestMarketHistory, true),
+            (EngineMethod::RequestServerChart, false),
+        ] {
             let mut client = ready_client();
             let mut dispatcher = crate::events::EventDispatcher::new();
             let mut pending = RuntimePending::default();
@@ -1755,7 +1760,7 @@ mod tests {
                 want_mm: false, markets: vec![name.into()],
             }, &mut pending);
             client.take_send_queues_for_test();
-            let ticket = MarketHistoryTicket::new(name.into(), 42);
+            let ticket = MarketHistoryTicket::chart(name.into(), 42, heatmap);
             handle_command(&mut client, &mut dispatcher,
                 RuntimeCommand::MarketHistory(ticket.clone(), method), &mut pending);
             let old_uid = pending.market_history[0].uid;
@@ -1784,7 +1789,9 @@ mod tests {
                 assert_eq!(engine_request_method(&request.data), Some(method));
                 let mut expected = Vec::new();
                 crate::commands::registry::write_string(&mut expected, name);
-                expected.extend_from_slice(&[0; 8]); // Empty MarketNames and Params.
+                expected.extend_from_slice(&[0; 4]);
+                expected.extend_from_slice(&i32::from(heatmap).to_le_bytes());
+                if heatmap { expected.push(1); }
                 assert_eq!(&request.data[12..], &expected);
             }
             let downloaded_uid = pending.market_history[0].uid;
@@ -1997,8 +2004,10 @@ mod tests {
         pending.auto_candles_apply.push(PendingAutoCandlesApply {
             uid: candle_uid, summary: Default::default(), rx: candle_rx,
         });
+        let ticket = MarketHistoryTicket::chart("BTCUSDT".into(), 1, true);
         pending.market_history_apply.push(PendingMarketHistoryApply {
-            ticket: MarketHistoryTicket::new("BTCUSDT".into(), 1), rx: history_rx,
+            heatmap_rows: Some(0),
+            ticket: ticket.clone(), rx: history_rx,
         });
         for _ in 0..4 {
             assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
@@ -2009,9 +2018,11 @@ mod tests {
             assert_eq!(pending.market_history_apply.len(), 1);
         }
         candle_tx.send(()).unwrap();
+        assert_eq!(ticket.heatmap_rows(), None);
         history_tx.send(Ok(Default::default())).unwrap();
         assert!(poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
         assert!(poll_market_history(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(ticket.heatmap_rows(), Some(0));
         let (sliced, high, low) = client.take_send_queues_for_test();
         assert!(sliced.is_empty() && high.is_empty() && low.is_empty());
     }

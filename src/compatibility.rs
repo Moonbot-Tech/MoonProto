@@ -20,8 +20,9 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.74 F6",
-        comment: "7.74 F6 checks the selected report database when hiding or restoring rows. \
+        minimum_core_version: "7.77 A1",
+        comment: "7.77 A1 adds completed Hyperliquid heat map groups and takers to optional core chart requests. \
+                  7.74 F6 checks the selected report database when hiding or restoring rows. \
                   Update both sides for these actions. Earlier compatible cores can still serve report data. \
                   F6 preserves slashes and double quotes in strategy folder names. \
                   F6 also acknowledges strategy Start and Stop by request UID, even for an unchanged running set. \

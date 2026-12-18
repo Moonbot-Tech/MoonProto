@@ -1140,9 +1140,9 @@ fn data_read_candles_chunks_complete_receiver_from_background_parse_worker() {
 fn market_history_chunks_keep_parallel_requests_separate() {
     let mut client = Client::new(dummy_cfg());
     let (btc_uid, btc_rx, btc_progress) =
-        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory, false);
     let (eth_uid, eth_rx, eth_progress) =
-        client.api_request_market_history_async_registered("ETHUSDT", EngineMethod::RequestMarketHistory);
+        client.api_request_market_history_async_registered("ETHUSDT", EngineMethod::RequestMarketHistory, false);
     assert_ne!(btc_uid, eth_uid);
 
     let raw = [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1204,10 +1204,12 @@ fn market_history_chunks_keep_parallel_requests_separate() {
 #[test]
 fn server_chart_and_core_archive_route_by_uid_and_method_with_reordered_duplicate_chunks() {
     let mut client = Client::new(dummy_cfg());
+    let (map_uid, map_rx, _) =
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory, true);
     let (core_uid, core_rx, core_progress) =
-        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory);
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestMarketHistory, false);
     let (server_uid, server_rx, server_progress) =
-        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestServerChart);
+        client.api_request_market_history_async_registered("BTCUSDT", EngineMethod::RequestServerChart, false);
     let mut raw = vec![1];
     raw.extend_from_slice(&2i32.to_le_bytes());
     for (days, price, qty) in [(46_000.0f64, 100.0f32, 1.0f32), (46_000.25, 101.0, -2.0)] {
@@ -1216,6 +1218,12 @@ fn server_chart_and_core_archive_route_by_uid_and_method_with_reordered_duplicat
         raw.extend_from_slice(&qty.to_le_bytes());
     }
     raw.extend_from_slice(&[0; 12]); // Three other sections are empty.
+    // The same optional bytes must be interpreted only for the opted-in ticket.
+    raw.extend_from_slice(&1i32.to_le_bytes());
+    raw.extend_from_slice(&46_000.25f64.to_le_bytes());
+    raw.extend_from_slice(&(-1000f32).to_le_bytes());
+    raw.extend_from_slice(&1f32.to_le_bytes());
+    raw.extend_from_slice(&[7; 20]);
     let compressed = deflate_raw(&raw);
     let chunks: Vec<_> = compressed.chunks(compressed.len().div_ceil(2)).collect();
     let response = |uid, method, index: usize| {
@@ -1229,10 +1237,13 @@ fn server_chart_and_core_archive_route_by_uid_and_method_with_reordered_duplicat
         &mut client.pending_api, Command::API.to_byte(), &mut wrong.into()));
     assert_eq!(server_progress.generation(), 0);
     for (uid, method, index) in [
+        (map_uid, EngineMethod::RequestMarketHistory, 1),
         (server_uid, EngineMethod::RequestServerChart, 1),
         (core_uid, EngineMethod::RequestMarketHistory, 0),
         (server_uid, EngineMethod::RequestServerChart, 1),
         (core_uid, EngineMethod::RequestMarketHistory, 1),
+        (map_uid, EngineMethod::RequestMarketHistory, 1),
+        (map_uid, EngineMethod::RequestMarketHistory, 0),
         (server_uid, EngineMethod::RequestServerChart, 0),
     ] {
         assert!(Client::dispatch_chunked_api_response(
@@ -1246,6 +1257,14 @@ fn server_chart_and_core_archive_route_by_uid_and_method_with_reordered_duplicat
     assert_eq!(core.uid, core_uid);
     assert_eq!(server.uid, server_uid);
     assert_eq!(server.archive, core.archive);
+    assert!(core.archive.heatmap.is_none());
+    let map = map_rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
+    assert_eq!(map.uid, map_uid);
+    assert_eq!(map.archive.futures_trades, core.archive.futures_trades);
+    let groups = map.archive.heatmap.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].0.volume, -1000.);
+    assert_eq!(groups[0].1.taker(), &[7;20]);
     assert_eq!(server.archive.futures_trades.len(), 2);
     assert_eq!(server.archive.futures_trades[0].time, crate::MoonTime::from_delphi_days(46_000.0).unwrap());
     assert_eq!(server.archive.futures_trades[1].time, crate::MoonTime::from_delphi_days(46_000.25).unwrap());

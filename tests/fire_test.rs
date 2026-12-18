@@ -2134,6 +2134,43 @@ fn assert_market_history_layout(
     );
 }
 
+#[test]
+#[ignore = "read-only core chart request, optionally including Hyperliquid wallets"]
+fn fire_test_chart_heatmap() {
+    let _guard = firetest_live_test_lock();
+    let cfg = FireConfig::load_required();
+    let keys = parse_key_info(&cfg.key_b64).expect("invalid FireTest key").keys;
+    let mut session = Session::connect("ChartMap", &cfg, keys, None);
+    let snapshot = session.state_snapshot();
+    let market = snapshot.markets().get(&cfg.market).unwrap();
+    let hyper = matches!(snapshot.server_info().exchange_code, Some(ExchangeCode::Hyper | ExchangeCode::FHyper));
+    for include in [false, true, true] {
+        let history = session.client.history();
+        let ticket = if include {
+            history.request_chart_with_heatmap_for(&market)
+        } else {
+            history.request_chart_for(&market)
+        }.unwrap();
+        assert!(pump_session_until(&mut session, cfg.candles_timeout, "chart map", |s|
+            s.market_history_events.iter().any(|e| market_history_event_id(e) == ticket.id())));
+        let event = session.take_market_history_events().into_iter()
+            .find(|e| market_history_event_id(e) == ticket.id()).unwrap();
+        assert!(matches!(event, MarketHistoryEvent::Ready { .. }), "chart map request failed: {event:?}");
+        let received = ticket.heatmap_rows();
+        if !include || !hyper {
+            assert_eq!(received, None);
+        } else if let Some(n) = received {
+            let r = session.state_snapshot().market_history_readers_for(&market).unwrap();
+            let orders = r.mm_orders.unwrap().bounds();
+            let wallets = r.mm_order_companion.unwrap().bounds();
+            assert_eq!(orders.len, wallets.len);
+            assert_eq!(orders.next_seq, wallets.next_seq);
+            assert!(orders.len >= n.min(orders.capacity));
+        }
+        println!("OK: chart heatmap requested={include} hyper={hyper} received={received:?}");
+    }
+}
+
 fn run_market_history_archive_gate(
     cfg: &FireConfig,
     a: &mut Session,

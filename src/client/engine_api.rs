@@ -163,15 +163,16 @@ impl Client {
         &mut self,
         market_name: &str,
         method: EngineMethod,
+        heatmap: bool,
     ) -> (
         u64,
         mpsc::Receiver<Result<MergedMarketHistory, String>>,
         ChunkProgress,
     ) {
-        let raw = crate::commands::engine_request::request_market_history(market_name, method);
+        let raw = crate::commands::engine_request::request_market_history(market_name, method, heatmap);
         let uid = engine_request_uid(&raw).unwrap_or(0);
         let (tx, rx) = mpsc::channel();
-        let partial = PartialMarketHistory::new(method, tx);
+        let partial = PartialMarketHistory::new(method, heatmap, tx);
         let progress = partial.progress.clone();
         self.pending_api.pending_market_history.insert(uid, partial);
         self.send_api_request(&raw);

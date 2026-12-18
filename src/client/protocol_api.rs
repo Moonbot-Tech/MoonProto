@@ -338,7 +338,7 @@ impl Client {
                 partial.progress.mark_downloaded();
                 pending_api
                     .chunked_parse
-                    .submit_market_history(uid, compressed, partial.sender);
+                    .submit_market_history(uid, partial.heatmap, compressed, partial.sender);
             }
         }
         true
