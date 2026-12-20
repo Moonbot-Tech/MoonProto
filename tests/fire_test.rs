@@ -1720,6 +1720,10 @@ impl Session {
 
     fn emit_balance_asset_report(&self, snapshot: &MoonStateSnapshot) {
         let balances = snapshot.balances();
+        println!("FIRETEST wallet scope and account balances: {:?}", balances.account_totals);
+        if let moonproto::AccountTotals::SharedUsd { available_usd, wallet_usd } = balances.account_totals {
+            assert!(available_usd.is_finite() && wallet_usd.is_finite(), "invalid account totals");
+        }
         println!(
             "FIRETEST ActiveLib balances global btc_total={:.8} btc_locked={:.8} btc_full={:.8} special_coin={:.8} total_pnl={:.8} rows={}",
             balances.global.btc_balance_total,

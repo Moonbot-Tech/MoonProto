@@ -54,7 +54,7 @@ pub(crate) mod trades;
 pub(crate) mod transfer_assets;
 
 pub use account::{AccountEvent, AccountState};
-pub use balances::{BalanceEvent, BalancesState, GlobalBalance};
+pub use balances::{AccountTotals, BalanceEvent, BalancesState, GlobalBalance};
 pub use chart_ui::{
     ChartAlertEvent, ChartAlertObject, ChartAlertsState, ChartTextSnapshot, ChartTextState,
 };

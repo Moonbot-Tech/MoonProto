@@ -2,6 +2,7 @@ use super::*;
 use crate::client::{Client, SendItem, SendPriority};
 use crate::commands::balance::parse_balance_digest;
 use crate::state::balances::balance_hash_mix;
+use crate::state::AccountTotals;
 
 // Keep the balance-only scenarios compatible with old cores, without the optional session tail.
 fn build_balance_digest(uid: u64, epoch: u16, digest: u64) -> Vec<u8> {
@@ -102,7 +103,7 @@ fn balance_digest_repairs_dropped_update_for_one_client_without_exchange_request
     assert!(request.encrypted);
     assert_eq!(request.max_retries, 3);
     assert!(request.u_key.is_none());
-    assert_eq!(parse_balance_digest(&request.data[11..]), (0, old_digest, Some(0)));
+    assert_eq!(parse_balance_digest(&request.data[11..]), (0, old_digest, Some(0), AccountTotals::Unknown));
     assert!(
         receive(&mut db, &b, &packet).1.is_empty(),
         "duplicate digest"
@@ -290,4 +291,90 @@ fn balance_digest_respects_init_and_command_version_gates() {
     assert!(receive(&mut d, &client, &future).1.is_empty());
     assert_eq!(d.balances.last_epoch, 0);
     assert_eq!(receive(&mut d, &client, &packet).1.len(), 1);
+}
+
+fn append_shared_usd(packet: &mut Vec<u8>, available: f64, wallet: f64) {
+    packet.push(2);
+    packet.extend_from_slice(&available.to_le_bytes());
+    packet.extend_from_slice(&wallet.to_le_bytes());
+}
+
+#[test]
+fn wallet_scope_follows_global_balances_even_when_no_markets_change() {
+    let mut client = Client::new(dummy_client_cfg());
+    client.testing_set_domain_ready(true);
+    let mut d = EventDispatcher::new();
+    seed_event_markets(&mut d, &["BTCUSDT"]);
+    let mut full = balance_rows(3, 1, &[("BTCUSDT", 77, 12.5)]);
+    append_shared_usd(&mut full, 8., 10.);
+    receive(&mut d, &client, &full);
+    let first = d.snapshot();
+    let shared = AccountTotals::SharedUsd { available_usd: 8., wallet_usd: 10. };
+    assert_eq!(first.balances().account_totals, shared);
+    assert_eq!(first.balances().global().btc_balance_total, 1.);
+    assert_eq!(first.balances().global().btc_balance_full, 0.);
+
+    let mut markets_only = balance_rows(4, 2, &[("BTCUSDT", 88, 1.)]);
+    markets_only.push(1); // A market-only update cannot change the account scope.
+    receive(&mut d, &client, &markets_only);
+    assert_eq!(d.snapshot().balances().account_totals, shared);
+
+    let mut update = balance_rows(4, 3, &[]);
+    update[13] = 1;
+    update.truncate(14);
+    for value in [8.0_f64, 0., 6., 0.25] {
+        update.extend_from_slice(&value.to_le_bytes());
+    }
+    update.extend_from_slice(&0i32.to_le_bytes());
+    assert_eq!(update.len(), 50);
+    let mut zero = update.clone();
+    append_shared_usd(&mut zero, -1., 0.);
+    let (events, _) = receive(&mut d, &client, &zero);
+    assert!(matches!(events.as_slice(), [Event::Balance(BalanceEvent::IncrementalApplied {
+        count: 0, global_changed: true, ..
+    })]));
+    let state = d.snapshot();
+    assert_eq!(state.balances().account_totals, AccountTotals::SharedUsd { available_usd: -1., wallet_usd: 0. });
+    assert_eq!(state.balances().global().btc_balance_full, 6.);
+    assert_eq!(first.balances().account_totals, shared);
+
+    let mut single = balance_rows(3, 4, &[]);
+    assert_eq!(single.len(), 49);
+    single.push(1);
+    receive(&mut d, &client, &single);
+    assert_eq!(d.snapshot().balances().account_totals, AccountTotals::Currency);
+    update[11..13].copy_from_slice(&5u16.to_le_bytes());
+    receive(&mut d, &client, &update);
+    assert_eq!(d.snapshot().balances().account_totals, AccountTotals::Unknown);
+}
+
+#[test]
+fn missing_wallet_only_change_requests_full_even_when_trading_digest_matches() {
+    let mut client = Client::new(dummy_client_cfg());
+    client.testing_set_domain_ready(true);
+    let mut d = EventDispatcher::new();
+    let mut full = balance_rows(3, 10, &[]);
+    append_shared_usd(&mut full, 8., 10.);
+    receive(&mut d, &client, &full);
+    let trading = digest(&d);
+    let mut check = crate::commands::balance::build_balance_digest(1, 12, trading);
+    append_shared_usd(&mut check, 8., 11.);
+    let (events, sent) = receive(&mut d, &client, &check);
+    assert!(events.is_empty());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].data[0], 8);
+    assert_eq!(sent[0].data.len(), 23);
+    assert_eq!(d.balances.account_totals, AccountTotals::SharedUsd { available_usd: 8., wallet_usd: 10. });
+    assert!(receive(&mut d, &client, &check).1.is_empty());
+
+    let mut repaired = balance_rows(3, 13, &[]);
+    append_shared_usd(&mut repaired, 8., 11.);
+    receive(&mut d, &client, &repaired);
+    assert_eq!(digest(&d), trading);
+    check[11..13].copy_from_slice(&14u16.to_le_bytes());
+    assert!(receive(&mut d, &client, &check).1.is_empty());
+    assert_eq!(d.balances.account_totals, AccountTotals::SharedUsd { available_usd: 8., wallet_usd: 11. });
+    assert_eq!(receive(&mut d, &client, &build_balance_digest(2, 15, trading)).1.len(), 1);
+    receive(&mut d, &client, &balance_rows(3, 1, &[]));
+    assert_eq!(d.balances.account_totals, AccountTotals::Unknown);
 }

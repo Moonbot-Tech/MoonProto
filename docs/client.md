@@ -681,7 +681,8 @@ for event in client.drain_events() {
     if matches!(event, moonproto::Event::Balance(_)) {
         if let Some(snapshot) = client.snapshot() {
             println!("markets={}", snapshot.markets().market_count());
-            println!("btc total={}", snapshot.balances().global().btc_balance_total);
+            println!("available for trading={}", snapshot.balances().global().btc_balance_total);
+            println!("account totals={:?}", snapshot.balances().account_totals);
         }
     }
 }

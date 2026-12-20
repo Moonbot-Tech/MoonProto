@@ -2,7 +2,7 @@
 //!
 //! Per-market balance, position, liquidation, leverage, and PnL live directly
 //! on each retained `Market`. This module keeps only account-level totals
-//! (BTC totals + total PnL), so chart/UI code reads one authoritative market
+//! (trading balances, wallet scope and total PnL), so chart/UI code reads one authoritative market
 //! object instead of stitching together a separate balance table.
 
 use crate::commands::balance::BalanceUpdate;
@@ -14,16 +14,33 @@ pub(crate) fn balance_hash_mix(hash: u64, value: u64) -> u64 {
     hash ^ (hash >> 32)
 }
 
-/// Global account balance totals in BTC-equivalent units.
+/// Which funds a core represents when combining Binance Futures balances.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum AccountTotals {
+    /// The core did not report a usable scope. Do not infer one from the amounts.
+    #[default]
+    Unknown,
+    /// Single-Asset. Count the trading balance once per account and base currency.
+    Currency,
+    /// Multi-Assets. Count this USD wallet once per account across USDT and USDC cores.
+    SharedUsd {
+        /// Available account balance in USD.
+        available_usd: f64,
+        /// Wallet balance in USD, excluding unrealized PnL.
+        wallet_usd: f64,
+    },
+}
+
+/// Trading balances retained in the units supplied by the core.
 #[derive(Debug, Clone, Default)]
 pub struct GlobalBalance {
-    /// Available BTC-equivalent balance.
+    /// Available trading balance. On Binance Futures this can be a credit balance.
     pub btc_balance_total: f64,
-    /// Locked BTC-equivalent balance.
+    /// Locked trading balance.
     pub btc_balance_locked: f64,
-    /// Full BTC-equivalent balance including unrealized PnL.
+    /// Full trading balance. On Binance Futures this is the trading wallet balance.
     pub btc_balance_full: f64,
-    /// Special-coin balance (USDT for futures, BUSD/USDC in MA mode, etc.).
+    /// Exchange-specific coin balance, such as available BNB on Binance Futures.
     pub special_coin_balance: f64,
     /// Sum of per-market `total_profit` for BTC-quoted markets only,
     /// recomputed from the retained live market objects.
@@ -51,8 +68,10 @@ impl GlobalBalance {
 /// only the account-level totals.
 #[derive(Debug, Clone, Default)]
 pub struct BalancesState {
-    /// Account totals (BTC, special coin, total PnL).
+    /// Trading balances and total PnL.
     pub global: GlobalBalance,
+    /// Wallet scope and shared USD amounts for account summaries, independent of order sizing.
+    pub account_totals: AccountTotals,
     /// Latest balance/digest epoch, used to ignore stale digests. Full snapshots
     /// reset it unconditionally; individual rows retain their own epoch gates.
     pub(crate) last_epoch: u16,
@@ -133,6 +152,7 @@ impl BalancesState {
             self.global.btc_balance_locked = upd.btc_balance_locked;
             self.global.btc_balance_full = upd.btc_balance_full;
             self.global.special_coin_balance = upd.special_coin_balance;
+            self.account_totals = upd.account_totals;
         }
         self.global.total_pnl = total_pnl;
         if upd.cmd_id == 3 || epoch_is_ok(self.last_epoch, upd.epoch) {
@@ -145,8 +165,7 @@ impl BalancesState {
     }
 
     pub fn clear(&mut self) {
-        self.global = GlobalBalance::default();
-        self.last_epoch = 0;
+        *self = Self::default();
     }
 }
 

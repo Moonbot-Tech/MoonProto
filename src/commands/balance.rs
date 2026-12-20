@@ -7,6 +7,7 @@
 use super::registry::{read_string, CURRENT_PROTO_CMD_VER};
 use crate::commands::market::PositionType;
 use crate::commands::trade::OrderType;
+use crate::state::AccountTotals;
 
 const BALANCE_ITEM_MIN_WIRE_SIZE: usize = 2 + 8 + 4;
 
@@ -64,6 +65,7 @@ pub(crate) struct BalanceUpdate {
     pub btc_balance_locked: f64,
     pub btc_balance_full: f64,
     pub special_coin_balance: f64,
+    pub account_totals: AccountTotals,
     pub items: Vec<BalanceItem>,
 }
 
@@ -122,14 +124,27 @@ pub(crate) fn build_balance_digest(uid: u64, epoch: u16, digest: u64) -> Vec<u8>
     out
 }
 
-/// Read the epoch and digest after the standard command header.
-pub(crate) fn parse_balance_digest(data: &[u8]) -> (u16, u64, Option<u16>) {
+// The optional tail follows all market rows, or the complete session epoch in a digest.
+fn read_account_totals(data: &[u8]) -> AccountTotals {
+    match data {
+        [1, ..] => AccountTotals::Currency,
+        [2, amounts @ ..] if amounts.len() >= 16 => AccountTotals::SharedUsd {
+            available_usd: f64::from_le_bytes(amounts[..8].try_into().unwrap()),
+            wallet_usd: f64::from_le_bytes(amounts[8..16].try_into().unwrap()),
+        },
+        _ => AccountTotals::Unknown,
+    }
+}
+
+pub(crate) fn parse_balance_digest(data: &[u8]) -> (u16, u64, Option<u16>, AccountTotals) {
     let mut pos = 0;
     let epoch = read_u16_zero_tail(data, &mut pos);
     let digest = read_u64_zero_tail(data, &mut pos);
-    let session_epoch = (data.len().saturating_sub(pos) >= 2)
-        .then(|| read_u16_zero_tail(data, &mut pos));
-    (epoch, digest, session_epoch)
+    if data.len() - pos < 2 {
+        return (epoch, digest, None, AccountTotals::Unknown);
+    }
+    let session_epoch = read_u16_zero_tail(data, &mut pos);
+    (epoch, digest, Some(session_epoch), read_account_totals(&data[pos..]))
 }
 
 // =============================================================================
@@ -150,26 +165,17 @@ pub(crate) fn parse_balance(cmd_id: u8, data: &[u8]) -> Option<BalanceUpdate> {
     let mut result = BalanceUpdate {
         cmd_id,
         epoch,
-        global_changed: false,
+        global_changed: cmd_id == 4 && read_bool_zero_tail(data, &mut pos),
         btc_balance_total: 0.0,
         btc_balance_locked: 0.0,
         btc_balance_full: 0.0,
         special_coin_balance: 0.0,
+        account_totals: AccountTotals::Unknown,
         items: Vec::new(),
     };
 
-    if cmd_id == 4 {
-        // Incremental: GlobalChanged flag gates global fields
-        result.global_changed = read_bool_zero_tail(data, &mut pos);
-
-        if result.global_changed {
-            result.btc_balance_total = read_f64_zero_tail(data, &mut pos);
-            result.btc_balance_locked = read_f64_zero_tail(data, &mut pos);
-            result.btc_balance_full = read_f64_zero_tail(data, &mut pos);
-            result.special_coin_balance = read_f64_zero_tail(data, &mut pos);
-        }
-    } else {
-        // Full: always has global fields
+    let has_globals = cmd_id != 4 || result.global_changed;
+    if has_globals {
         result.btc_balance_total = read_f64_zero_tail(data, &mut pos);
         result.btc_balance_locked = read_f64_zero_tail(data, &mut pos);
         result.btc_balance_full = read_f64_zero_tail(data, &mut pos);
@@ -177,33 +183,22 @@ pub(crate) fn parse_balance(cmd_id: u8, data: &[u8]) -> Option<BalanceUpdate> {
     }
 
     let count_raw = read_i32_zero_tail(data, &mut pos);
-
-    if count_raw <= 0 {
-        return Some(result);
-    }
-    let count = count_raw as usize;
-    // Only the final row may have zero-tailed fixed fields; earlier rows must
-    // leave the next name prefix readable. Bound allocation by actual bytes.
-    let min_wire = (count - 1)
-        .checked_mul(BALANCE_ITEM_MIN_WIRE_SIZE)?
-        .checked_add(2)?;
-    if data.len().saturating_sub(pos) < min_wire {
-        log::warn!(
-            target: "moonproto::balance",
-            "Balance row count {count} exceeds payload envelope"
-        );
-        return None;
-    }
-    result.items.try_reserve_exact(count).ok()?;
-
-    for _ in 0..count {
-        if let Some(item) = read_balance_item(data, &mut pos) {
-            result.items.push(item);
-        } else {
+    if count_raw > 0 {
+        let count = count_raw as usize;
+        // Only the final row may have zero-tailed fixed fields.
+        let min_wire = (count - 1).checked_mul(BALANCE_ITEM_MIN_WIRE_SIZE)?.checked_add(2)?;
+        if data.len().saturating_sub(pos) < min_wire {
+            log::warn!(target: "moonproto::balance", "Balance row count {count} exceeds payload envelope");
             return None;
         }
+        result.items.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            result.items.push(read_balance_item(data, &mut pos)?);
+        }
     }
-
+    if has_globals {
+        result.account_totals = read_account_totals(&data[pos..]);
+    }
     Some(result)
 }
 
@@ -402,20 +397,43 @@ mod tests {
         assert_eq!(payload[0], 8);
         assert_eq!(payload[1..3], CURRENT_PROTO_CMD_VER.to_le_bytes());
         assert_eq!(payload[3..], [8, 7, 6, 5, 4, 3, 2, 1, 0x22, 0x11, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0, 0]);
-        assert_eq!(parse_balance_digest(&payload[11..]), (0x1122, 0x8899_AABB_CCDD_EEFF, Some(0)));
-        assert_eq!(parse_balance_digest(&[]), (0, 0, None));
-        assert_eq!(parse_balance_digest(&[0x22]), (0x22, 0, None));
-        assert_eq!(parse_balance_digest(&[0x22, 0x11, 0xff, 0xee]), (0x1122, 0xeeff, None));
+        assert_eq!(parse_balance_digest(&payload[11..]), (0x1122, 0x8899_AABB_CCDD_EEFF, Some(0), AccountTotals::Unknown));
+        assert_eq!(parse_balance_digest(&[]), (0, 0, None, AccountTotals::Unknown));
+        assert_eq!(parse_balance_digest(&[0x22]), (0x22, 0, None, AccountTotals::Unknown));
+        assert_eq!(parse_balance_digest(&[0x22, 0x11, 0xff, 0xee]), (0x1122, 0xeeff, None, AccountTotals::Unknown));
         // Old cores have no tail; an incomplete epoch is not accepted as present.
         assert_eq!(parse_balance_digest(&payload[11..21]).2, None);
         assert_eq!(parse_balance_digest(&payload[11..22]).2, None);
         let mut extended = payload[11..21].to_vec();
         extended.extend_from_slice(&[1, 2, 3]);
-        assert_eq!(parse_balance_digest(&extended), (0x1122, 0x8899_AABB_CCDD_EEFF, Some(513)));
+        assert_eq!(parse_balance_digest(&extended), (0x1122, 0x8899_AABB_CCDD_EEFF, Some(513), AccountTotals::Unknown));
         let request = build_request_session_profits(9);
         assert_eq!(request[0], 10);
         assert_eq!(request.len(), 11);
         assert_eq!(&request[3..], &9u64.to_le_bytes());
+    }
+
+    #[test]
+    fn optional_wallet_tail_requires_a_complete_scope_and_both_usd_values() {
+        let mut full = full_balance_payload_with_count(0, &[]);
+        let base = full.len();
+        full.push(2);
+        full.extend_from_slice(&8f64.to_le_bytes());
+        full.extend_from_slice(&10f64.to_le_bytes());
+        for len in base..full.len() {
+            assert_eq!(parse_balance(3, &full[..len]).unwrap().account_totals, AccountTotals::Unknown);
+        }
+        full.push(77);
+        assert_eq!(parse_balance(3, &full).unwrap().account_totals,
+            AccountTotals::SharedUsd { available_usd: 8., wallet_usd: 10. });
+        full[base] = 99;
+        assert_eq!(parse_balance(3, &full).unwrap().account_totals, AccountTotals::Unknown);
+
+        let mut digest = build_balance_digest(1, 2, 3);
+        digest[21] = 1;
+        assert_eq!(parse_balance_digest(&digest[11..22]), (2, 3, None, AccountTotals::Unknown));
+        digest.push(1);
+        assert_eq!(parse_balance_digest(&digest[11..]), (2, 3, Some(1), AccountTotals::Currency));
     }
 
     #[test]

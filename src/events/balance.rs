@@ -105,7 +105,7 @@ impl EventDispatcher {
                 None => Self::push_parse_failed(out, Command::Balance, payload),
             },
             8 => {
-                let (epoch, digest, session_epoch) = parse_balance_digest(body);
+                let (epoch, digest, session_epoch, account_totals) = parse_balance_digest(body);
                 // Check session repair before the independent balance-epoch gate.
                 if session_epoch.is_some_and(|epoch| {
                     self.markets.session_profits_need_snapshot(epoch, self.last_known_server_token)
@@ -119,9 +119,10 @@ impl EventDispatcher {
                 let mine = self
                     .markets
                     .balance_digest(self.balances.global.balance_hash());
-                if mine != digest {
+                let totals_differ = self.balances.account_totals != account_totals;
+                if mine != digest || totals_differ {
                     log::info!(target: "moonproto::balance",
-                        "Balance digest mismatch: kernel {digest:016x}, ours {mine:016x}, requesting full snapshot");
+                        "Balance mismatch (core {digest:016x}, local {mine:016x}, totals differ={totals_differ}), requesting full snapshot");
                     actions.push(ActiveAction::BalanceDigest { digest: mine });
                 }
             }

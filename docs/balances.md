@@ -21,9 +21,9 @@ chart/order UI reads that same retained object.
 - `max_value`, `leverage_x`, `position_type` (`PositionType::Cross` /
   `PositionType::Isolated`).
 
-`BalancesState` remains the account-level balance view:
-
-- global account totals in BTC equivalent.
+`BalancesState` exposes the core's trading balances through `global()` and
+the wallet scope for [Binance Futures totals](#binance-futures-totals)
+through `account_totals`.
 
 The core also publishes per-market session profit: the value reset by the
 market-table **Reset Session** action and shown as `Session` in a chart header.
@@ -262,6 +262,30 @@ the MoonBot core mutates live market state. For selected-market UI, keep a
 When applying `max_value`, a zero or near-zero incoming value does not erase a
 previously known non-zero value on the live market.
 
+## Binance Futures totals
+
+MoonBot **7.77 A2** reports which funds a Binance USD-M core represents.
+Read `snapshot.balances().account_totals` after a balance event, including
+global changes with zero updated markets. The SDK also checks the wallet
+scope and both USD amounts during automatic balance recovery.
+
+| `moonproto::AccountTotals` | Values for available / total | Count once per |
+|---|---|---|
+| `Currency` (Single-Asset) | `global().btc_balance_total` / `global().btc_balance_full` converted from the core's base currency | Binance Futures UID and base currency |
+| `SharedUsd { available_usd, wallet_usd }` (Multi-Assets) | The supplied USD pair, including a zero wallet balance | Binance Futures UID across USDT and USDC |
+| `Unknown` | No confirmed scope. Keep the existing fallback and avoid inferring the mode from matching amounts. | No additional grouping information |
+
+Use the exchange account UID (`binance_account_id`) only when known.
+For one UID with two USDT cores and one USDC core, Single-Asset contributes
+one USDT wallet plus one USDC wallet after conversion. Multi-Assets contributes
+one shared wallet. Take both values from the same current reading. Never add a
+second trading balance to the shared USD total or convert it using the core's
+base currency again. Keep spot and COIN-M wallets separate.
+
+`wallet_usd` excludes unrealized PnL. Zero is a valid balance in either mode.
+Keep using the original trading fields for order sizing. For example, a trading
+wallet of 6 BNFCR can coexist with an account wallet of 10 USD.
+
 ## GlobalBalance
 
 ```rust
@@ -274,8 +298,9 @@ pub struct GlobalBalance {
 }
 ```
 
-All amounts are BTC equivalents. `special_coin_balance` is the server-selected
-special coin balance, for example USDT on futures servers. `total_pnl` is the
+The historical `btc_` prefix does not specify the unit. For example, Binance
+Futures can report trading amounts in USDT, USDC or BNFCR.
+`special_coin_balance` is exchange-specific, such as BNB on Binance Futures. `total_pnl` is the
 sum of per-market profit over BTC markets after the balance packet has already
 updated live `Market` objects.
 
@@ -287,7 +312,8 @@ Normal UI state is:
 - `MarketHandle::balance_position()` for position, liquidation, leverage, PnL;
 - `MarketHandle::session_profit()` or `snapshot().session_profit_for(&market)`
   for the per-market session counter;
-- `snapshot().balances().global()` for account totals;
+- `snapshot().balances().global()` for trading balances;
+- `snapshot().balances().account_totals` for wallet scope and shared USD amounts;
 - `snapshot().transfer_assets()` for transferable wallet assets.
 
 Raw balance packet rows stay internal to the parser/apply path and should stay

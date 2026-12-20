@@ -10,6 +10,7 @@ fn upd(cmd_id: u8, epoch: u16, global_changed: bool) -> BalanceUpdate {
         btc_balance_locked: 0.5,
         btc_balance_full: 1.5,
         special_coin_balance: 42.0,
+        account_totals: AccountTotals::Currency,
         items: Vec::new(),
     }
 }
@@ -67,6 +68,7 @@ fn clear_resets_globals() {
     let mut s = BalancesState::new();
     s.apply_global(&upd(3, 5, false), 7.0);
     s.clear();
+    assert_eq!(s.account_totals, AccountTotals::Unknown);
     assert_eq!(s.global().total_pnl, 0.0);
     assert_eq!(s.global().btc_balance_total, 0.0);
     assert_eq!(s.last_epoch, 0);
