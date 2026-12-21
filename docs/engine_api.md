@@ -104,9 +104,15 @@ if let Some(snapshot) = client.snapshot() {
 
 ## Backtests on the core
 
-Use `let bt = client.backtest();`. Each call returns a ticket. Poll its
-`try_result()` until you get a value or an error. With an older core the
-ticket returns `BacktestError::Unsupported` without sending anything.
+Remote runs require a core that advertises backtest support and has
+`MoonBacktest.dll` (Windows) or `libMoonBacktest.so` (Linux) beside its executable.
+The calculator uses a separate virtual account. Leave the core's trading mode unchanged.
+
+Use `let bt = client.backtest();`. Each accepted call returns a ticket. Poll its
+`try_result()` until you get a value or an error. If the core does not advertise
+support, the ticket returns `BacktestError::Unsupported` without sending a request.
+If the core cannot load the calculator, it returns `BacktestError::Core` with
+the reason.
 
 1. Create a private `id = BacktestId::random()` and call
    `bt.start(id, BacktestInput::Sources(&sources), &settings)`. Supply the

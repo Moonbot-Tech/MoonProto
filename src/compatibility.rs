@@ -23,6 +23,7 @@ pub const fn core_compatibility() -> CoreCompatibility {
         minimum_core_version: "7.77 A2",
         comment: "7.77 A2 reports Binance Futures wallet scope and shared USD balances. \
                   Without this information the scope is Unknown and trading balances remain available. \
+                  Remote backtests require a core build that advertises backtest support and has MoonBacktest installed. \
                   7.77 A1 adds completed Hyperliquid heat map groups and takers to optional core chart requests. \
                   7.74 F6 checks the selected report database when hiding or restoring rows. \
                   Update both sides for these actions. Earlier compatible cores can still serve report data. \
