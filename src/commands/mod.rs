@@ -14,6 +14,7 @@
 #![cfg_attr(feature = "diagnostics", allow(unreachable_pub))]
 
 pub(crate) mod arb;
+pub(crate) mod backtest;
 pub(crate) mod balance;
 pub(crate) mod candles;
 pub(crate) mod order_lines;

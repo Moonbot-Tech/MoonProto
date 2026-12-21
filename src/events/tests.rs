@@ -705,6 +705,63 @@ fn event_market(name: &str) -> Market {
     }
 }
 
+#[test]
+fn backtest_uses_the_full_wallet_once() {
+    let mut d = EventDispatcher::new();
+    assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), None);
+    let mut coin = event_market("ETHUSDT");
+    coin.is_btc_market = true;
+    coin.price.last_ask = 20.0;
+    coin.initial_balance = 2.0;
+    coin.locked_balance = 1.0;
+    let mut other = coin.clone();
+    other.bn_market_name = "ETHBTC".into();
+    other.is_btc_market = false;
+    d.markets.apply_markets_list(MarketsListResponse { markets: vec![coin, other], corr_markets: vec![] });
+    d.balances.global.btc_balance_total = 30.0;
+    d.balances.global.btc_balance_locked = 10.0;
+    d.balances.global.btc_balance_full = 75.0;
+    let server = |code, mode| crate::ServerInfo {
+        exchange_code: Some(code), exchange_type_mask: Some(mode), ..Default::default()
+    };
+    d.set_session_identity(server(ExchangeCode::Binance, crate::ExchangeTypeMask::SPOT), None);
+    assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), Some(100.0));
+    for code in [ExchangeCode::ByBit, ExchangeCode::BitGet, ExchangeCode::OKX] {
+        d.set_session_identity(server(code, crate::ExchangeTypeMask::SPOT), None);
+        assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), Some(135.0));
+    }
+    for (code, base) in [(ExchangeCode::Binance, BaseCurrency::BNB), (ExchangeCode::Huobi, BaseCurrency::HTX)] {
+        let mut token = EventDispatcher::new();
+        let mut info = server(code, crate::ExchangeTypeMask::SPOT);
+        info.base_currency_code = Some(base);
+        token.set_session_identity(info, None);
+        token.balances.global.btc_balance_total = 1.0;
+        token.balances.global.special_coin_balance = 2.0;
+        token.balances.global.btc_balance_locked = 0.5;
+        assert_eq!(token.snapshot().backtest_balance("ETHUSDT"), Some(2.5));
+    }
+    let mut contract = event_market("ETHUSD_PERP");
+    contract.asset_balance_full = 1.5;
+    let mut inverse = EventDispatcher::new();
+    inverse.set_session_identity(server(ExchangeCode::QBinance, crate::ExchangeTypeMask::FUTURES), None);
+    inverse.markets.apply_markets_list(MarketsListResponse { markets: vec![contract], corr_markets: vec![] });
+    assert_eq!(inverse.snapshot().backtest_balance("ETHUSD_PERP"), Some(1.5));
+    assert_eq!(inverse.snapshot().backtest_balance("BTCUSD_PERP"), None);
+    let mut unpriced = event_market("SOLUSDT");
+    unpriced.is_btc_market = true;
+    unpriced.initial_balance = 1.0;
+    let mut spot = EventDispatcher::new();
+    spot.set_session_identity(server(ExchangeCode::ByBit, crate::ExchangeTypeMask::SPOT), None);
+    spot.markets.apply_markets_list(MarketsListResponse { markets: vec![unpriced], corr_markets: vec![] });
+    assert_eq!(spot.snapshot().backtest_balance("SOLUSDT"), None);
+    d.set_session_identity(server(ExchangeCode::FBinance, crate::ExchangeTypeMask::FUTURES), None);
+    assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), Some(75.0));
+    d.balances.account_totals = crate::AccountTotals::SharedUsd { available_usd: 20.0, wallet_usd: 105.0 };
+    assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), Some(105.0));
+    d.balances.account_totals = crate::AccountTotals::SharedUsd { available_usd: 0.0, wallet_usd: 0.0 };
+    assert_eq!(d.snapshot().backtest_balance("ETHUSDT"), Some(0.0));
+}
+
 fn seed_event_markets(d: &mut EventDispatcher, names: &[&str]) {
     d.markets.apply_markets_list(MarketsListResponse {
         markets: names.iter().map(|name| event_market(name)).collect(),

@@ -264,6 +264,22 @@ pub(super) fn handle_command(
             schedule_market_history(client, dispatcher, &mut pending.market_history, ticket, method);
             false
         }
+        RuntimeCommand::Backtest { payload, deadline, reply } => {
+            let rx = if client.identity.capabilities & crate::commands::backtest::CAPABILITY == 0 {
+                Err(crate::BacktestError::Unsupported)
+            } else if let Some(timeout) = deadline.checked_duration_since(Instant::now()) {
+                let uid = engine_request_uid(&payload).expect("built by backtest::request");
+                let rx = client.pending_api.api_pending.register_with_timeout(uid, timeout);
+                if !client.send_typed_domain_cmd(payload, Command::API) {
+                    client.pending_api.api_pending.remove(uid);
+                }
+                Ok(rx)
+            } else {
+                Err(crate::BacktestError::TimedOut)
+            };
+            let _ = reply.send(rx);
+            false
+        }
         RuntimeCommand::Ui(cmd) => handle_ui_command(client, dispatcher, cmd),
         RuntimeCommand::Strat(cmd) => {
             handle_strat_command(client, cmd);

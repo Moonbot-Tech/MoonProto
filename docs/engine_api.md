@@ -102,6 +102,45 @@ if let Some(snapshot) = client.snapshot() {
 }
 ```
 
+## Backtests on the core
+
+Use `let bt = client.backtest();`. Each call returns a ticket. Poll its
+`try_result()` until you get a value or an error. With an older core the
+ticket returns `BacktestError::Unsupported` without sending anything.
+
+1. Create a private `id = BacktestId::random()` and call
+   `bt.start(id, BacktestInput::Sources(&sources), &settings)`. Supply the
+   entire history and settings in one transfer. Alternatively, use
+   `BacktestInput::Report(uid)` for a closed trade saved on this core.
+   `snapshot.backtest_strategies(&rows)` encodes the strategy section of
+   the settings without changing the core's trading profile. After the
+   balance snapshot arrives, set the initial balance in the settings from
+   `snapshot.backtest_balance(market)`. Capture it once for the comparison. Live
+   orders, positions and later wallet changes stay outside the calculation.
+   Spot valuation covers markets visible to the core. A missing ask for a
+   held asset returns `None` until its price is known. On COIN-M, use one
+   collateral per run. The specified market selects its cross wallet.
+2. On acknowledgement, show 0% and request `bt.get(id)`. Allow one outstanding
+   poll. While `Running(n)`, display `n / 100.0` percent and poll about once
+   per second. `Complete(result)` exposes `summary()`, `deals()` and
+   `annotations()` in one buffer. Save the result for comparison.
+   `bt.stop(id)` requests cancellation. The final poll tells you whether
+   the run was cancelled or had already completed.
+3. To compare settings without resending history, call
+   `bt.start(BacktestId::random(), BacktestInput::Reuse(id), &new_settings)`.
+   Use the most recent ID for the next comparison.
+
+After a lost reply, query the same ID on the same core. On reconnect,
+discard the old ticket. Once the same core is ready again, issue a fresh
+`get(id)` without waiting for the old transfer to time out. A timeout does
+not cancel a run. The core runs one calculation at a time. Only the latest
+accepted run supports reuse. The previous result remains readable until a
+third run starts. Both expire after 30 minutes of inactivity, a market switch
+or a restart.
+If the ID has expired, submit a fresh job with the original inputs.
+A result too large for a single transfer fails explicitly. Shorten the
+time range or omit chart annotations.
+
 ## Low-Level Internals
 
 Raw request builders, request UIDs, Engine API methods, and protocol receivers

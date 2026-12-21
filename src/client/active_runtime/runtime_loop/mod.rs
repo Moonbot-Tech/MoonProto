@@ -830,6 +830,7 @@ mod tests {
     mod force_cancel;
     mod history_and_stops;
     mod report_chart;
+    mod backtest;
     mod market_switch;
     mod identity_refresh;
     use super::*;

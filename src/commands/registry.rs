@@ -1088,6 +1088,7 @@ pub(crate) const API_COMMANDS: &[CommandDescriptor] = &[
     ),
     cmd_desc!(Command::API, 5, "TCandlesRequestV2", base = Base, priority = Wide, direction = Outbound),
     cmd_desc!(Command::API, 6, "TMarketHistoryRequestV2", base = Base, priority = Wide, direction = Outbound),
+    cmd_desc!(Command::API, 7, "TBacktestRequest", base = Base, priority = Wide, direction = Outbound),
 ];
 
 pub(crate) const COMMAND_DESCRIPTOR_DOMAINS: &[&[CommandDescriptor]] = &[
@@ -1191,7 +1192,7 @@ mod tests {
         assert_eq!(UI_COMMANDS.len(), 67);
         assert_eq!(STRAT_COMMANDS.len(), 14);
         assert_eq!(BALANCE_COMMANDS.len(), 11);
-        assert_eq!(API_COMMANDS.len(), 7);
+        assert_eq!(API_COMMANDS.len(), 8);
     }
 
     #[test]

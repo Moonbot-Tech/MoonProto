@@ -178,7 +178,7 @@ pub use client::ProtocolMetricsSnapshot;
 pub use client::{
     ActiveSubscriptions, ClientApplication, ClientConfig, ClosePositionParams, CoinCardCandlesTicket, ConnectConfig,
     ConnectError, EngineActionTicket, InitConfig, InitError, InitStep, InitStepSet,
-    InitialStrategies, LifecycleEvent, LiveCandleSubscription, MoonAccount, MoonBalances,
+    InitialStrategies, LifecycleEvent, LiveCandleSubscription, MoonAccount, MoonBacktest, MoonBalances,
     MoonCandles, MoonChartAlerts, MoonChartText, MoonClient, MoonClientError, MoonClientEvent,
     MoonClientSnapshot, MoonEmulator, MoonEventQueue, MoonEventSink, MoonHistory, MoonMarkets, MoonOrders,
     MoonReports, MoonSettings, MoonStrategies, MoonStreamer, MoonStreams, MoonTelegram, MoonWatchDogs, MoonTrade, NewOrderParams,
@@ -230,6 +230,9 @@ pub use state::{ReportChart, ReportChartSections, ReportChartTicket, ReportChart
 // command submodules (`MoonTrade::move_all_sells`/`move_all_buys`,
 // `MoonCandles::request_coin_card`).
 pub use commands::candles::{DeepHistoryKind, DeepPrice};
+pub use commands::backtest::{
+    BacktestError, BacktestId, BacktestInput, BacktestResult, BacktestSource, BacktestState, BacktestTicket, BACKTEST_MAX_DATA,
+};
 pub use state::{StrategyHistory, StrategyHistoryChange, StrategyHistoryEdit, StrategyHistoryError, StrategyHistoryTicket};
 pub use state::{StopLossOutcome, StopLossResult, StopLossTicket};
 pub use commands::trade::{MoveAllBuysParams, MoveAllSellsParams};

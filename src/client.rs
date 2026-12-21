@@ -83,7 +83,7 @@ mod transport_state;
 #[doc(hidden)]
 pub use active_runtime::DIAG_MARKET_HISTORY_FILL_SPAN_MS;
 pub use active_runtime::{
-    ClosePositionParams, CoinCardCandlesTicket, EngineActionTicket, MoonAccount, MoonBalances,
+    ClosePositionParams, CoinCardCandlesTicket, EngineActionTicket, MoonAccount, MoonBacktest, MoonBalances,
     MoonCandles, MoonChartAlerts, MoonChartText, MoonClient, MoonClientError, MoonClientEvent,
     MoonClientSnapshot, MoonEmulator, MoonEventQueue, MoonEventSink, MoonHistory, MoonMarkets, MoonOrders,
     MoonReports, MoonSettings, MoonStrategies, MoonStreamer, MoonStreams, MoonTelegram, MoonWatchDogs, MoonTrade, NewOrderParams,
@@ -246,6 +246,7 @@ struct SessionIdentity {
     server_info: crate::commands::engine_api::ServerInfo,
     /// Core process that supplied the retained BaseCheck identity.
     server_info_peer_app_token: u64,
+    capabilities: u32,
 
     /// Cache of `server_info.base_currency_name` as `Arc<str>`. Cloned (refcount-bump)
     /// in `ActiveDispatchContext::from_client` on EVERY packet instead of heap-cloning the
@@ -267,6 +268,7 @@ impl SessionIdentity {
         Self {
             server_info: crate::commands::engine_api::ServerInfo::default(),
             server_info_peer_app_token: 0,
+            capabilities: 0,
             server_base_currency_name_arc: None,
             auth_info: None,
         }

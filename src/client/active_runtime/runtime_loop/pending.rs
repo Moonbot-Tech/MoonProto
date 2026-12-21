@@ -66,10 +66,11 @@ pub(super) fn poll_server_info(
                         return true;
                     }
                 } else if request.base_info.is_none() && response.method == EngineMethod::BaseCheck {
-                    let info = crate::commands::engine_api::parse_base_check_response(&response.data);
+                    let (info, capabilities) = crate::commands::engine_api::parse_base_check_with_capabilities(&response.data);
                     // A partial successful reply must not confirm a version or erase the old market.
                     if info.has_identity() && info.exchange_code.is_some()
                         && info.base_currency_code.is_some() && info.server_version.is_some() {
+                        client.identity.capabilities = capabilities;
                         if !client.server_info().same_market(&info) {
                             pending.previous_market = Some(client.server_info().clone());
                             client.set_server_info(info);

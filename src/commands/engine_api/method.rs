@@ -130,6 +130,8 @@ impl EngineMethod {
     pub const ExpandCompactMarkets: Self = Self(41);
     pub const SetSpotCurrency: Self = Self(42);
     const Reserved43: Self = Self(43);
+    /// Backtest sources, runs and results; the operation is selected inside the params.
+    pub const Backtest: Self = Self(44);
 
     /// Preserve the raw wire ordinal so future methods remain parseable.
     #[doc(hidden)]
@@ -143,7 +145,7 @@ impl EngineMethod {
     }
 
     pub const fn is_known(self) -> bool {
-        self.0 < Self::Reserved43.0
+        self.0 < Self::Reserved43.0 || self.0 == Self::Backtest.0
     }
 
     pub const fn name(self) -> &'static str {
@@ -191,6 +193,7 @@ impl EngineMethod {
             Self::SetExtremeMemoryMode => "SetExtremeMemoryMode",
             Self::ExpandCompactMarkets => "ExpandCompactMarkets",
             Self::SetSpotCurrency => "SetSpotCurrency",
+            Self::Backtest => "Backtest",
             _ => "Unknown",
         }
     }
@@ -236,6 +239,9 @@ mod tests {
         assert_eq!(EngineMethod::from_byte(40), EngineMethod::SetExtremeMemoryMode);
         assert_eq!(EngineMethod::SetExtremeMemoryMode.name(), "SetExtremeMemoryMode");
         assert!(EngineMethod::SetExtremeMemoryMode.is_known());
+        assert!(!EngineMethod::from_byte(43).is_known());
+        assert_eq!(EngineMethod::from_byte(44), EngineMethod::Backtest);
+        assert_eq!(format!("{:?}", EngineMethod::Backtest), "Backtest");
         assert_eq!(EngineMethod::from_byte(0), EngineMethod::None);
     }
 

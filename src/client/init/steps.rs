@@ -205,6 +205,7 @@ pub(super) fn run_base_check_once(
             result.base_check_ok = true;
             let (info, capabilities) = crate::commands::engine_api::parse_base_check_with_capabilities(&resp.data);
             result.startup_state_supported = capabilities & 1 != 0;
+            client.identity.capabilities = capabilities;
             client.set_server_info(info);
             Ok(CriticalInitStatus::Ok)
         }
