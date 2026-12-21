@@ -104,9 +104,11 @@ if let Some(snapshot) = client.snapshot() {
 
 ## Backtests on the core
 
-Remote runs require a core that advertises backtest support and has
-`MoonBacktest.dll` (Windows) or `libMoonBacktest.so` (Linux) beside its executable.
-The calculator uses a separate virtual account. Leave the core's trading mode unchanged.
+Remote runs require a core that advertises backtest support and can load MoonBacktest.
+Headless cores with automatic module updates download the calculator in the background.
+If no verified build is available yet, the core returns error 503. Check the error
+message and retry once the module is ready. The calculator uses a separate virtual
+account. Leave the core's trading mode unchanged.
 
 Use `let bt = client.backtest();`. Each accepted call returns a ticket. Poll its
 `try_result()` until you get a value or an error. If the core does not advertise
@@ -132,9 +134,15 @@ the reason.
    `annotations()` in one buffer. Save the result for comparison.
    `bt.stop(id)` requests cancellation. The final poll tells you whether
    the run was cancelled or had already completed.
-3. To compare settings without resending history, call
-   `bt.start(BacktestId::random(), BacktestInput::Reuse(id), &new_settings)`.
-   Use the most recent ID for the next comparison.
+3. To compare settings without resending history, create a fresh run ID
+   with `let next_id = BacktestId::random();` and call
+   `bt.start(next_id, BacktestInput::Reuse(id), &new_settings)`.
+   Once accepted, use `bt.get(next_id)` for the result. For a third run,
+   supply another fresh ID and `BacktestInput::Reuse(next_id)`.
+
+The [FireTest example](../tests/fire_test/backtest.rs) builds a complete
+settings buffer from the connected core's strategy schema and checks both
+fills against the deal and its chart annotations.
 
 After a lost reply, query the same ID on the same core. On reconnect,
 discard the old ticket. Once the same core is ready again, issue a fresh

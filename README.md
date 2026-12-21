@@ -52,6 +52,7 @@ Application code usually works with:
 - **`MoonClient`** — the connection/runtime owner.
 - **Snapshots and events** — current markets, balances, orders, trades, orderbooks, candles, strategies, settings, news/tags, core health, and UI/chart facts.
 - **Typed intents** — subscribe, place / cancel / move order, refresh assets, update settings.
+- [**Remote backtests**](docs/engine_api.md#backtests-on-the-core) — compare strategy settings on the same recording, track progress and retrieve deals and chart annotations.
 
 Internally, the crate contains the transport modes V0/V1/V2, handshake / authorization / reconnect / liveness handling, reliable sliced datagrams with ACK/retry over UDP, typed binary command parsers and builders, the retained read-model state, and the owned runtime session API.
 
@@ -240,6 +241,10 @@ cargo test --release --features diagnostics,trade-feed --test fire_test fire_tes
 
 - **Quick profile** (< 30 s, one client) — connect / AuthDone / InitDone, base/auth checks, markets & server-index map, strategy schema, core CPU/memory/core-count telemetry, startup news/tags, trades & orderbook subscriptions, retained trades/price/history, MarkPrice + funding/balance/order UI state, `ParseFailed == 0`, and PMTU/CPU gates.
 - **Full profile** (destructive/stress, `allow_mutation = true`) — two live clients, `err_emu` packet loss (10% → 50%), chunked candles under loss, settings/strategy broadcast and restore, report-schema/database migration plus offline catch-up, an emulator order lifecycle, and SOLUSDT cancellation: place a $1000 long limit 5% below market, cancel it through the tracked Active Lib order path, and verify live balance delivery. The order backend is selected below. It also exercises simple operations at 50% loss, forced reconnect and post-reconnect delivery, plus sliced/retry/parse/PMTU/CPU diagnostics.
+
+The full profile also requires a working MoonBacktest calculator. It verifies
+replay, reconnect and cancellation before the trading tests. You can run the
+[backtest check alone](tests/README.md#remote-backtest-check) without changing trading settings.
 
 Both profiles show Linux disk activity and root filesystem usage when available.
 The [read-only Linux disk check](tests/README.md#running) requires both measurements.

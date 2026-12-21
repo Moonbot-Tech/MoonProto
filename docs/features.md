@@ -64,6 +64,7 @@ See [orders](orders.md), [trade actions](trade_actions.md), and
 | Feature | Meaning | API |
 |---|---|---|
 | Strategy list and editor | Read, create, edit, delete, and synchronize full strategy objects using the live server schema. | `snapshot.strategy_snapshots()`, `MoonShotStrategy` / `StrategyEditor`, and `client.strategies().sync_local_strategies(...)`. |
+| Remote backtests | Compare local edits on one recording with a virtual account. Inspect simulated fills and chart annotations without changing live strategies. | [`client.backtest()`](engine_api.md#backtests-on-the-core), `snapshot.backtest_strategies(&rows)`, `snapshot.backtest_balance(market)`. |
 | Manual strategy refresh | Adopt the core's complete list, order and folders without reconnecting (MoonBot 7.72 L7+). | `client.strategies().request_snapshot()`; [replacement and completion](strats.md#requesting-the-cores-current-list). |
 | Core strategy-edit history | Read saved field changes across client downtime, with UTC timestamps, source and recording coverage (MoonBot 7.73 N11+). | `client.strategies().request_history(...)`; [history and completion](strats.md#core-edit-history). |
 | Apply MoonShot edits to standing BUYs | Explicitly request refresh of standing BUYs affected by accepted order-size, direction, emulator-mode or auto-cancel changes. | `sync_local_strategies_and_apply_to_orders(...)`; see [behavior and limits](strats.md#applying-edits-to-standing-moonshot-buys). |

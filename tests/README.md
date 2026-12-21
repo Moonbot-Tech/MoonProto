@@ -267,6 +267,21 @@ Set `MOONPROTO_FIRETEST_PROFILE = "full"` for the full health scenario. Keep the
 exact name filter: without it, Cargo also runs the separate ignored tests below;
 the quick-profile setting does not make those tests read-only.
 
+### Remote backtest check
+
+The full profile requires a core with a working [backtest calculator](../docs/engine_api.md#backtests-on-the-core).
+The focused check uses a four-trade recording and a virtual balance of 1,000.
+It reconnects, reuses the recording with two different entry thresholds, checks
+the deal and chart events, and cancels a running calculation. It does not change
+live strategies, trading mode or orders. Run it on an idle test calculator because
+new runs replace its previous history and results.
+
+```powershell
+cargo test --release --features diagnostics --test fire_test backtest::fire_test_backtest -- --exact --ignored --nocapture
+```
+
+### Other focused checks
+
 With `trade-feed` enabled the full profile also checks live recording on
 the configured market, with background analytics and before, during and
 after an open chart. Run this check alone without trading or changing settings.

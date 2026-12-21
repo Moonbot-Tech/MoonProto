@@ -84,6 +84,8 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "fire_test/backtest.rs"]
+mod backtest;
 #[path = "fire_test/compact.rs"]
 mod compact;
 #[path = "fire_test/core_management.rs"]
@@ -11013,6 +11015,7 @@ fn fire_test_active_library_health() {
         "Full FireTest mutates live server settings/strategies/orders. Set allow_mutation=true in {} only for a test server.",
         cfg.path.display()
     );
+    backtest::check(&cfg, keys);
     let mut err_emu = ErrEmuGuard::set(firetest_err_emu_percent());
     log_sliced_recovery_math("full initial gate", firetest_err_emu_percent());
     let seeded_strategy = firetest_strategy(&cfg);
