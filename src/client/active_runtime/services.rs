@@ -68,6 +68,13 @@ impl MoonWatchDogs<'_> {
 }
 
 impl MoonTelegram<'_> {
+    /// Set the core's Telegram message prefix and command address. An empty name clears it.
+    /// Enable editing when `TelegramState::bot_name` is present. Match the returned ID
+    /// with `ServiceSettingsApplied` and use the name reported by the core.
+    pub fn set_bot_name(&self, name: &str) -> Result<u64, MoonClientError> {
+        self.client.service_settings(60, json!({"action": "set_bot_name", "bot_name": name}))
+    }
+
     /// Save outgoing bot mode/token. None preserves the token; Some("") clears it.
     /// The channel is bound by sending the core's channel PIN to Telegram.
     pub fn set_outgoing_bot(

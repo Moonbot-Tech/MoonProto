@@ -16,6 +16,8 @@ pub struct TelegramState {
     pub enabled: bool,
     /// Supports outgoing channel/token configuration on this core.
     pub settings_supported: bool,
+    /// Core message prefix and `BotName:` address. None means unavailable, Some("") means unset.
+    pub bot_name: Option<String>,
     pub own_bot: bool,
     pub token_set: bool,
     pub channel_id: Option<i64>,

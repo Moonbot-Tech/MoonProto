@@ -75,6 +75,30 @@ fn applied_result_contains_actual_state_and_correlates_request() {
 }
 
 #[test]
+fn telegram_name_distinguishes_unsupported_empty_and_named_cores() {
+    let mut settings = crate::state::SettingsState::default();
+    let legacy = packet(36, json!({"revision":1,"settings_supported":true}));
+    settings.apply(UICommand::parse(&legacy).unwrap());
+    assert_eq!(settings.telegram.as_ref().unwrap().bot_name, None);
+
+    let push = packet(36, json!({"revision":2,"bot_name":""}));
+    settings.apply(UICommand::parse(&push).unwrap());
+    assert_eq!(settings.telegram.as_ref().unwrap().bot_name.as_deref(), Some(""));
+
+    let reply = packet(61, json!({
+        "domain":"telegram","action":"set_bot_name","request_id":"42","applied":true,"error":"",
+        "state":{"revision":3,"bot_name":"Server"}
+    }));
+    let Some(SettingsEvent::ServiceSettingsApplied(result)) = settings.apply(UICommand::parse(&reply).unwrap()) else {
+        panic!()
+    };
+    assert_eq!(result.request_id, "42");
+    assert!(result.applied && result.error.is_empty());
+    assert!(settings.apply(UICommand::parse(&push).unwrap()).is_none());
+    assert_eq!(settings.telegram.unwrap().bot_name.as_deref(), Some("Server"));
+}
+
+#[test]
 fn malformed_service_packets_do_not_parse() {
     for id in [58, 61] {
         let bytes = packet(id, json!({"entries":[]}));

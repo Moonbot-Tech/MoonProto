@@ -20,8 +20,10 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.77 A2",
-        comment: "7.77 A2 reports Binance Futures wallet scope and shared USD balances. \
+        minimum_core_version: "7.77 A4",
+        comment: "7.77 A4 lets terminals read and change the core's Telegram message prefix and command address. \
+                  Earlier builds omit TelegramState.bot_name. \
+                  7.77 A2 reports Binance Futures wallet scope and shared USD balances. \
                   Without this information the scope is Unknown and trading balances remain available. \
                   Remote backtests require a core build that advertises backtest support and has MoonBacktest installed. \
                   7.77 A1 adds completed Hyperliquid heat map groups and takers to optional core chart requests. \

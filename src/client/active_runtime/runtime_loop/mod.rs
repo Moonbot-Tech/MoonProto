@@ -3069,6 +3069,8 @@ mod tests {
             (public.telegram().set_outgoing_bot(true, None).unwrap(), 60, json!({"action":"apply","own_bot":true})),
             (public.telegram().set_outgoing_bot(false, Some("")).unwrap(), 60,
                 json!({"action":"apply","own_bot":false,"token":""})),
+            (public.telegram().set_bot_name("Desk_1*").unwrap(), 60, json!({"action":"set_bot_name","bot_name":"Desk_1*"})),
+            (public.telegram().set_bot_name("").unwrap(), 60, json!({"action":"set_bot_name","bot_name":""})),
             (public.telegram().generate_channel_pin().unwrap(), 60, json!({"action":"pin"})),
             (public.telegram().reset_channel().unwrap(), 60, json!({"action":"reset_channel"})),
         ];

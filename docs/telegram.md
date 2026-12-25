@@ -147,6 +147,24 @@ a second connection through the public API. It does not enable the service,
 change proxy, log in or log out. It reports unavailable remote login explicitly.
 Interactive phone/QR/2FA validation requires a consenting user and a test account.
 
+## This bot name
+
+MoonBot 7.77 A4 exposes the core's message prefix and `BotName:` command address.
+Enable editing on a connected core when `client.telegram().state()` has
+`bot_name: Some(name)`. An empty string means no prefix. `None` means the setting
+is unavailable. The connection display name substitutes `Server` for an empty
+name, so it cannot supply the edit box.
+
+```rust
+let request_id = client.telegram().set_bot_name("Desk_1")?;
+```
+
+The core replaces `_` and `*` with `-`, just like the desktop settings. The next
+message uses `Desk-1` and addressed commands use `BotName: Desk-1`. Pass `""` to
+clear the prefix. The sender token, channel and login stay unchanged. Use the
+[settings result](#outgoing-bot-and-channel) to check saving and display the
+actual value from the latest Telegram state.
+
 ## Outgoing Bot And Channel
 
 The outgoing bot token is separate from TDLib login. Enable these controls only
