@@ -827,6 +827,7 @@ mod settings_refresh_tests;
 #[cfg(test)]
 mod tests {
     mod guarded_orders;
+    mod selected_orders;
     mod force_cancel;
     mod history_and_stops;
     mod report_chart;

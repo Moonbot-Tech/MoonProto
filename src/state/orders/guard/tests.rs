@@ -12,6 +12,7 @@ fn rejects_changed_phase_instance_target_fill_and_pending_replace() {
     entry.buy_order.int_id = 101;
     entry.buy_order.quantity_remaining = 2.0;
     let guard = entry.guard();
+    let target = OrderTarget::from(&entry);
     assert!(guard.matches(&entry));
     let mut changed = entry.clone();
     changed.status = OrderWorkerStatus::SellSet;
@@ -24,6 +25,7 @@ fn rejects_changed_phase_instance_target_fill_and_pending_replace() {
     assert!(!guard.matches(&changed));
     changed = entry.clone(); changed.buy_order.quantity_remaining = 1.0;
     assert!(!guard.matches(&changed));
+    assert!(target.matches(&changed), "the unfilled remainder is still the selected entry");
     changed = entry.clone(); changed.buy_order.actual_price = 99.0;
     assert!(!guard.matches(&changed));
     changed = entry.clone(); changed.sell_order.actual_price = 102.0;

@@ -144,14 +144,19 @@ impl OrderState {
         })
     }
 
+    fn selected_order(&mut self, target: OrderTarget) -> Option<&mut Arc<Order>> {
+        self.read.map.get_mut(&target.uid()).filter(|order| target.matches(order))
+    }
+
     pub(crate) fn send_replace_if_requested(
         &mut self,
-        uid: u64,
+        target: OrderTarget,
         new_price: f64,
         now_ms: i64,
     ) -> Option<OrderCommandPayload> {
         let eps_m = self.read.eps_profile.eps_m;
-        let order = self.order_mut(uid)?;
+        let uid = target.uid();
+        let order = Arc::make_mut(self.selected_order(target)?);
         let payload = match order.status {
             OrderWorkerStatus::None => {
                 let old = order.pending_buy_cond_price?;
@@ -206,23 +211,20 @@ impl OrderState {
         Some(payload)
     }
 
-    pub(crate) fn send_cancel_if_requested(&mut self, uid: u64, force: bool) -> Option<OrderCommandPayload> {
-        if force {
-            return match self.get(uid)?.status {
-                OrderWorkerStatus::BuySet => Some(OrderCommandPayload::ForceCancelBuy { order_id: uid }),
-                OrderWorkerStatus::SellSet => Some(OrderCommandPayload::ForceCancelSell { order_id: uid }),
-                _ => None,
-            };
+    pub(crate) fn send_cancel_if_requested(&mut self, target: OrderTarget, force: bool) -> Option<OrderCommandPayload> {
+        let uid = target.uid();
+        let order = self.selected_order(target)?;
+        match (order.status, force) {
+            (OrderWorkerStatus::None, false) => {
+                Arc::make_mut(order).pending_cancel = true;
+                Some(OrderCommandPayload::PendingCancel { order_id: uid })
+            }
+            (OrderWorkerStatus::BuySet, false) => Some(OrderCommandPayload::CancelBuy { order_id: uid }),
+            (OrderWorkerStatus::SellSet, false) => Some(OrderCommandPayload::CancelSell { order_id: uid }),
+            (OrderWorkerStatus::BuySet, true) => Some(OrderCommandPayload::ForceCancelBuy { order_id: uid }),
+            (OrderWorkerStatus::SellSet, true) => Some(OrderCommandPayload::ForceCancelSell { order_id: uid }),
+            _ => None,
         }
-        let order = self.order_mut(uid)?;
-        let payload = match order.status {
-            OrderWorkerStatus::None => OrderCommandPayload::PendingCancel { order_id: uid },
-            OrderWorkerStatus::BuySet => OrderCommandPayload::CancelBuy { order_id: uid },
-            OrderWorkerStatus::SellSet => OrderCommandPayload::CancelSell { order_id: uid },
-            _ => return None,
-        };
-        order.pending_cancel = order.status == OrderWorkerStatus::None;
-        Some(payload)
     }
 
     pub(crate) fn send_panic_sell_if_changed(

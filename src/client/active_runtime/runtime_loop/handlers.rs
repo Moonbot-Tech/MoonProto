@@ -467,8 +467,8 @@ pub(super) fn handle_command(
         RuntimeCommand::GuardedOrder { guard, action, reply } => {
             let current = dispatcher.orders().get(guard.uid()).is_some_and(|order| guard.matches(order));
             let result = current && match action {
-                GuardedOrderAction::Move(price) => client.replace_tracked_order(dispatcher.orders_mut(), guard.uid(), price),
-                GuardedOrderAction::Cancel => client.cancel_tracked_order(dispatcher.orders_mut(), guard.uid(), false),
+                GuardedOrderAction::Move(price) => client.replace_order(dispatcher.orders_mut(), guard.uid().into(), price),
+                GuardedOrderAction::Cancel => client.cancel_order(dispatcher.orders_mut(), guard.uid().into(), false),
                 GuardedOrderAction::Panic(enabled) => client.turn_tracked_order_panic_sell(dispatcher.orders_mut(), guard.uid(), enabled),
             };
             let _ = reply.send(result);
@@ -982,11 +982,11 @@ fn handle_order_action(
     kind: &RuntimeCommandKind,
 ) -> bool {
     match kind {
-        RuntimeCommandKind::MoveOrder { uid, new_price } => {
-            client.replace_tracked_order(dispatcher.orders_mut(), *uid, *new_price)
+        RuntimeCommandKind::MoveOrder { target, new_price } => {
+            client.replace_order(dispatcher.orders_mut(), *target, *new_price)
         }
-        RuntimeCommandKind::CancelOrder { uid, force } => {
-            client.cancel_tracked_order(dispatcher.orders_mut(), *uid, *force)
+        RuntimeCommandKind::CancelOrder { target, force } => {
+            client.cancel_order(dispatcher.orders_mut(), *target, *force)
         }
         RuntimeCommandKind::UpdateStops { uid, stops } => {
             client.update_tracked_order_stops(dispatcher.orders_mut(), *uid, stops)
@@ -1024,9 +1024,9 @@ fn queue_order_action_rejected(
     #[cfg(any(test, feature = "diagnostics"))]
     {
         let uid = match kind {
-            RuntimeCommandKind::MoveOrder { uid, .. }
-            | RuntimeCommandKind::CancelOrder { uid, .. }
-            | RuntimeCommandKind::UpdateStops { uid, .. }
+            RuntimeCommandKind::MoveOrder { target, .. }
+            | RuntimeCommandKind::CancelOrder { target, .. } => Some(target.uid()),
+            RuntimeCommandKind::UpdateStops { uid, .. }
             | RuntimeCommandKind::UpdateVStop { uid, .. }
             | RuntimeCommandKind::TurnOrderPanicSell { uid, .. }
             | RuntimeCommandKind::RequestOrderStatus { uid } => Some(*uid),

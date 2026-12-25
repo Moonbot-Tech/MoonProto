@@ -1,6 +1,7 @@
 //! Public high-level Active Lib runtime types.
 
 use super::*;
+pub use crate::state::orders::OrderTarget;
 use parking_lot::MutexGuard;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -592,36 +593,6 @@ impl OrderActionTicket {
             Err(mpsc::TryRecvError::Empty) => Ok(None),
             Err(mpsc::TryRecvError::Disconnected) => Err(MoonClientError::RuntimeStopped),
         }
-    }
-}
-
-/// Existing order selected by application code for an order-scoped action.
-///
-/// Callers can pass either the server order UID or a borrowed immutable
-/// [`crate::state::Order`] from a snapshot. The runtime resolves the current
-/// live order before applying an optimistic local change and sending the
-/// matching protocol command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct OrderTarget {
-    uid: u64,
-}
-
-impl OrderTarget {
-    /// Server order UID.
-    pub const fn uid(self) -> u64 {
-        self.uid
-    }
-}
-
-impl From<u64> for OrderTarget {
-    fn from(uid: u64) -> Self {
-        Self { uid }
-    }
-}
-
-impl From<&crate::state::Order> for OrderTarget {
-    fn from(order: &crate::state::Order) -> Self {
-        Self { uid: order.uid }
     }
 }
 

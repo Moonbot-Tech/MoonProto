@@ -17,7 +17,7 @@ pub use stop_loss::{StopLossOutcome, StopLossResult, StopLossTicket};
 mod types;
 
 pub use self::model::Order;
-pub use self::guard::OrderGuard;
+pub use self::guard::{OrderGuard, OrderTarget};
 #[cfg(any(test, feature = "diagnostics"))]
 #[doc(hidden)]
 pub use self::types::ApplyResult;
@@ -107,7 +107,6 @@ pub(crate) struct OrderState {
     tombstones: [u64; ORDER_TOMBSTONE_COUNT],
     tombstone_index: usize,
     world_app_token: u64,
-    next_instance_id: u64,
     route_currency: BaseCurrency,
     route_platform: ExchangeCode,
     next_pending_removal_ms: Option<i64>,
@@ -139,7 +138,6 @@ impl OrderState {
             tombstones: [0; ORDER_TOMBSTONE_COUNT],
             tombstone_index: 0,
             world_app_token: 0,
-            next_instance_id: 0,
             route_currency: BaseCurrency::UNKNOWN,
             route_platform: ExchangeCode::None,
             next_pending_removal_ms: None,
@@ -178,12 +176,11 @@ impl OrderState {
         self.read.clone()
     }
 
-    fn allocate_instance_id(&mut self) -> u64 {
-        self.next_instance_id = self.next_instance_id.wrapping_add(1);
-        if self.next_instance_id == 0 {
-            self.next_instance_id = 1;
-        }
-        self.next_instance_id
+    fn allocate_instance_id() -> u64 {
+        // UI targets can outlive a client. Assign once per attachment, never on updates.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
     }
 
     fn section_seen(&self, uid: u64, section: usize) -> bool {
@@ -351,7 +348,7 @@ impl OrderState {
             .map(|(uid, _)| *uid)
             .collect();
         for uid in parked {
-            let instance_id = self.allocate_instance_id();
+            let instance_id = Self::allocate_instance_id();
             let Some(mirror) = self.mirrors.get(&uid) else {
                 continue;
             };
@@ -458,7 +455,7 @@ impl OrderState {
             return;
         }
         if should_attach {
-            let instance_id = self.allocate_instance_id();
+            let instance_id = Self::allocate_instance_id();
             let mirror = self.mirrors.get(&order_id).expect("mirror exists");
             let order = Order::from_canonical(
                 order_id,

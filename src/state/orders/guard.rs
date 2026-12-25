@@ -2,6 +2,45 @@
 
 use super::Order;
 use crate::commands::trade::OrderWorkerStatus;
+use std::hash::{Hash, Hasher};
+
+/// An order selected for an action. Capture `OrderTarget::from(order)` from the
+/// visible `&Order` before a dialog or queue and pass it to the same client.
+/// Cancel, force-cancel and move then require the same instance and phase.
+/// A bare UID selects the active leg at dispatch. Other actions use the UID only.
+/// Equality and hashing remain UID-based.
+#[derive(Debug, Clone, Copy, Eq)]
+pub struct OrderTarget {
+    uid: u64,
+    observed: Option<(u64, OrderWorkerStatus)>,
+}
+
+impl OrderTarget {
+    /// Server order UID. Passing just this number discards the observed phase.
+    pub const fn uid(self) -> u64 { self.uid }
+
+    pub(super) fn matches(self, order: &Order) -> bool {
+        self.observed.is_none_or(|seen| seen == (order.instance_id, order.status))
+    }
+}
+
+impl From<u64> for OrderTarget {
+    fn from(uid: u64) -> Self { Self { uid, observed: None } }
+}
+
+impl From<&Order> for OrderTarget {
+    fn from(order: &Order) -> Self {
+        Self { uid: order.uid, observed: Some((order.instance_id, order.status)) }
+    }
+}
+
+impl PartialEq for OrderTarget {
+    fn eq(&self, other: &Self) -> bool { self.uid == other.uid }
+}
+
+impl Hash for OrderTarget {
+    fn hash<H: Hasher>(&self, state: &mut H) { self.uid.hash(state); }
+}
 
 /// An opaque local-instance and phase guard captured from an observed order.
 /// It is checked on the runtime thread before the existing action selects its exchange leg.

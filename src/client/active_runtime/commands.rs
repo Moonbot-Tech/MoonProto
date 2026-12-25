@@ -179,11 +179,11 @@ pub(super) enum StratRuntimeCommand {
 
 pub(super) enum RuntimeCommandKind {
     MoveOrder {
-        uid: u64,
+        target: OrderTarget,
         new_price: f64,
     },
     CancelOrder {
-        uid: u64,
+        target: OrderTarget,
         force: bool,
     },
     UpdateStops {

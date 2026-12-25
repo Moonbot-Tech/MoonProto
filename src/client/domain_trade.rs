@@ -54,48 +54,30 @@ impl Client {
     pub(crate) fn replace_order(
         &self,
         orders: &mut crate::state::OrderState,
-        uid: u64,
+        target: OrderTarget,
         new_price: f64,
     ) -> bool {
         if !self.domain_ready_for_typed_send() {
             return false;
         }
-        let Some(payload) = orders.send_replace_if_requested(uid, new_price, self.now_ms()) else {
+        let Some(payload) = orders.send_replace_if_requested(target, new_price, self.now_ms()) else {
             return false;
         };
         self.send_order_command_payload(payload)
-    }
-
-    pub(crate) fn replace_tracked_order(
-        &self,
-        orders: &mut crate::state::OrderState,
-        uid: u64,
-        new_price: f64,
-    ) -> bool {
-        self.replace_order(orders, uid, new_price)
     }
 
     pub(crate) fn request_orders_snapshot(&self) -> bool {
         self.request_order_status(0, 0)
     }
 
-    pub(crate) fn cancel_order(&self, orders: &mut crate::state::OrderState, uid: u64, force: bool) -> bool {
+    pub(crate) fn cancel_order(&self, orders: &mut crate::state::OrderState, target: OrderTarget, force: bool) -> bool {
         if !self.domain_ready_for_typed_send() {
             return false;
         }
-        let Some(payload) = orders.send_cancel_if_requested(uid, force) else {
+        let Some(payload) = orders.send_cancel_if_requested(target, force) else {
             return false;
         };
         self.send_order_command_payload(payload)
-    }
-
-    pub(crate) fn cancel_tracked_order(
-        &self,
-        orders: &mut crate::state::OrderState,
-        uid: u64,
-        force: bool,
-    ) -> bool {
-        self.cancel_order(orders, uid, force)
     }
 
     pub(crate) fn join_orders(&self, request_uid: u64, market: &str, is_short: bool) -> bool {
@@ -231,7 +213,7 @@ impl Client {
             .collect();
         let mut changed = false;
         for uid in uids {
-            changed |= self.cancel_order(orders, uid, false);
+            changed |= self.cancel_order(orders, uid.into(), false);
         }
         changed
     }

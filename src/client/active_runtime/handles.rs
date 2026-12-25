@@ -249,31 +249,32 @@ impl MoonOrders {
             .map_err(|_| MoonClientError::RuntimeStopped)
     }
 
-    /// Move/replace one tracked order.
+    /// Move the selected leg. Pass `&Order` or a captured [`OrderTarget`] to
+    /// skip the move if the order changed phase. A UID follows the current leg.
     pub fn move_order(
         &self,
         order: impl Into<OrderTarget>,
         new_price: f64,
     ) -> Result<(), MoonClientError> {
-        let uid = order.into().uid();
-        self.send_intent(RuntimeCommandKind::MoveOrder { uid, new_price })
+        self.send_intent(RuntimeCommandKind::MoveOrder { target: order.into(), new_price })
     }
 
-    /// Cancel one tracked order.
+    /// Cancel the selected pending order, entry or exit, even during repricing.
+    /// Pass `&Order` or a captured [`OrderTarget`] to keep the original phase.
+    /// A UID follows the current leg. Success means queued.
     pub fn cancel(&self, order: impl Into<OrderTarget>) -> Result<(), MoonClientError> {
-        let uid = order.into().uid();
-        self.send_intent(RuntimeCommandKind::CancelOrder { uid, force: false })
+        self.send_intent(RuntimeCommandKind::CancelOrder { target: order.into(), force: false })
     }
 
-    /// Force cancellation of the currently active BUY or SELL leg (MoonBot 7.73 N2+).
+    /// Force cancellation of a BUY or SELL leg (MoonBot 7.73 N2+).
+    /// Capture [`OrderTarget`] before confirmation. A UID follows the current leg.
     ///
     /// After three unconfirmed checks (including prior failed attempts), the core
     /// stops tracking the order and continues cancellation in the background.
     /// The order may still be open on the exchange. Pending entries are not eligible.
     /// Success means queued, not cancelled; retained state changes only on core updates.
     pub fn force_cancel(&self, order: impl Into<OrderTarget>) -> Result<(), MoonClientError> {
-        let uid = order.into().uid();
-        self.send_intent(RuntimeCommandKind::CancelOrder { uid, force: true })
+        self.send_intent(RuntimeCommandKind::CancelOrder { target: order.into(), force: true })
     }
 
     /// Cancel only the order incarnation and phase captured by the caller; report runtime admission.

@@ -238,11 +238,32 @@ client.orders().set_immune_for_orders([order], true)?;
 client.orders().request_status(order)?;
 ```
 
-Desktop UI should pass the visible `&Order` from its current snapshot. The
-handle also accepts a raw UID for CLI tools and scripts, but in both cases the
-runtime resolves the current live order state before sending. That live check is
-important: pending-cancel, replace-in-flight, stop/VStop changes, panic-sell
-flags, and click immunity are all stateful.
+### Keep the selected order leg
+
+For `cancel`, `force_cancel` and `move_order`, pass the visible `&Order`.
+If your app queues clicks or shows a confirmation dialog, save the selection
+when the user clicks and pass it through unchanged.
+
+```rust
+// Capture from the displayed row while it still represents an entry.
+if matches!(order.status, moonproto::OrderWorkerStatus::None | moonproto::OrderWorkerStatus::BuySet) {
+    let target = moonproto::OrderTarget::from(order);
+    // In the command handler, even if the snapshot has since changed:
+    client.orders().cancel(target)?;
+}
+```
+
+At dispatch the SDK requires the same local order instance and phase. It skips
+the action if a pending trigger has become a live BUY or a BUY has filled.
+Repricing or a partial fill within the same phase still allows cancellation
+of the remainder. If the entry fills after dispatch, the core ignores an
+entry cancellation once it has left `BuySet`. It cannot cancel the TAKE.
+
+A **bare UID** keeps the original behavior and selects the current leg at
+dispatch. Passing `target.uid()` or looking up the UID again after confirmation
+loses the original selection. `Ok(())` means queued. A stale selection sends
+nothing. For stricter checks and a runtime admission result, use
+`cancel_guarded(order.guard())` or `move_guarded(order.guard(), new_price)`.
 
 ### Change One Position's Stop-Loss
 

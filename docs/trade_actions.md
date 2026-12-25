@@ -54,10 +54,11 @@ if let Some(snapshot) = client.snapshot() {
 }
 ```
 
-Snapshots are display/read models. They are safe to keep in UI state, but they
-are not the live order-worker state. The live state remains inside the runtime,
-where replace-in-flight, pending cancel, previous Stops/VStop, panic, and immune
-flags are checked exactly once before sending.
+Pass the displayed `&Order` to `move_order`, `cancel` and `force_cancel`.
+For a dialog or a separate command queue, capture
+[`OrderTarget::from(order)` at selection time](orders.md#keep-the-selected-order-leg).
+These calls skip a stale selection if the order instance or phase has changed.
+Passing only a UID selects whichever leg is active at dispatch.
 
 `move_order` is safe to call again while an earlier move is still in flight.
 The runtime keeps the newest UI target, and the protocol send queue coalesces an
@@ -69,12 +70,12 @@ On **MoonBot 7.73 N2+**, a separate user action can force cancellation of a stuc
 active order:
 
 ```rust
-client.orders().force_cancel(order)?;
+let target = moonproto::OrderTarget::from(order);
+// After the user confirms:
+client.orders().force_cancel(target)?;
 ```
 
-The runtime selects the currently active BUY or SELL leg of that tracked order.
-Pending entries and missing/inactive orders do not send a force request; use
-ordinary `cancel(...)` for pending entries. Ordinary cancellation is unchanged.
+Only an active BUY or SELL is eligible. Use ordinary `cancel(...)` for pending entries.
 
 The core attempts cancellation and checks the exchange. After three checks
 without confirmation, it stops tracking the order locally and continues
@@ -257,11 +258,6 @@ a reliable click-to-order UID mapping. Normal order tables should treat the
 order snapshot as the source of truth, key real orders by server `uid`, and
 redraw from `snapshot().orders()`.
 
-Order intent handles also accept a raw UID for CLI tools and scripts that only
-have an identifier. Desktop UI should prefer the visible `&Order` it already
-draws; the runtime still resolves that selector against the live order state
-before sending.
-
 Market-level helpers have the same split: terminal UI should keep the selected
 `MarketHandle` and call `*_for_market` methods or `...Params::for_market`.
 String-keyed methods remain for scripts and one-shot tools.
@@ -292,12 +288,10 @@ the runtime applies it.
 
 ## Command Semantics
 
-- `move_order` derives the active leg, current status, target size, and dedup key
-  from live `Orders`; the wire action addresses the order by server `uid`.
-- `cancel` derives the current status from live `Orders`: an active buy/sell leg
-  gets the matching cancel command, while a still-pending order gets the
-  addressed pending-cancel command and keeps a local `pending_cancel` mark until
-  the server confirms the phase change.
+- `move_order` moves the selected leg using the current target size.
+- `cancel` sends the matching entry, exit or pending cancellation.
+  A pending order keeps a local `pending_cancel` mark until the server
+  confirms the phase change.
 - `update_stops` and `update_vstop` compare against previous local values and
   send only when something changed.
 - `set_immune_for_orders` updates only found active local orders and sends

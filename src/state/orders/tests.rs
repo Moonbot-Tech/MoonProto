@@ -780,7 +780,7 @@ fn buy_replace_uses_canonical_target_size() {
         APP_TOKEN,
         true,
     );
-    let payload = orders.send_replace_if_requested(uid, 123.0, 5_000).unwrap();
+    let payload = orders.send_replace_if_requested(uid.into(), 123.0, 5_000).unwrap();
     assert!(matches!(payload, OrderCommandPayload::TargetBuy { size, .. } if size == 12.5));
 }
 
@@ -796,7 +796,7 @@ fn order_maintenance_uses_deadlines_instead_of_per_tick_map_scans() {
     );
 
     assert!(orders
-        .send_replace_if_requested(uid, 123.0, 1_000)
+        .send_replace_if_requested(uid.into(), 123.0, 1_000)
         .is_some());
     assert!(!orders.has_due_tick_work(6_000));
     assert!(orders.has_due_tick_work(6_001));
@@ -822,7 +822,7 @@ fn target_timeout_preserves_the_core_replacing_flag_and_the_other_leg() {
             let mut orders = OrderState::new();
             apply(&mut orders, image(7, 1, desc("BTCUSDT"), canonical.clone()), APP_TOKEN, true);
             // The same target need not produce another TARGET patch from the core.
-            orders.send_replace_if_requested(7, 100.0, 1_000).unwrap();
+            orders.send_replace_if_requested(7.into(), 100.0, 1_000).unwrap();
             let held = orders.snapshot();
             assert!(orders.tick_bulk_replace_timeouts(6_000).is_empty());
             let events = orders.tick_bulk_replace_timeouts(6_001);
