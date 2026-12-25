@@ -20,6 +20,62 @@ fn begin_auth(client: &mut Client, dispatcher: &mut crate::events::EventDispatch
 }
 
 #[test]
+fn restart_resumes_early_strategy_request_with_the_new_schema() {
+    use crate::commands::strat::{build_snapshot_from_strategies, build_snapshot_request, StratCommand};
+    use crate::events::{ActiveDispatchContext, EventDispatcher};
+    use crate::state::StratEvent;
+
+    fn deliver(client: &Client, d: &mut EventDispatcher, packet: &[u8]) -> Vec<crate::Event> {
+        let mut events = Vec::new();
+        let mut actions = Vec::new();
+        let ctx = ActiveDispatchContext::from_client(client);
+        d.dispatch_into_active_actions(Command::Strat, packet, 0, &mut events, &ctx, &mut actions);
+        client.apply_active_actions(actions);
+        events
+    }
+
+    fn outgoing(client: &Client) -> Vec<StratCommand> {
+        let (sliced, high, low) = client.take_send_queues_for_test();
+        sliced.into_iter().chain(high).chain(low)
+            .filter(|item| item.cmd == Command::Strat.to_byte())
+            .map(|item| StratCommand::parse(&item.data).unwrap()).collect()
+    }
+
+    let (mut client, mut d, mut pending) = connected_identity();
+    apply_strategy_test_list(&mut d, &strategy_test_list(1));
+    let old = d.snapshot();
+    client.peer_app_token = 2;
+    assert!(!poll_server_info(&mut client, &mut pending, &mut d));
+    assert!(!client.is_domain_ready());
+    deliver(&client, &mut d, &build_snapshot_request(99));
+    assert!(outgoing(&client).is_empty());
+    begin_auth(&mut client, &mut d, &mut pending);
+    assert!(outgoing(&client).is_empty());
+    finish_identity_auth(&mut client, &mut pending, &mut d, 202);
+    assert!(matches!(outgoing(&client).as_slice(), [StratCommand::SchemaRequest { .. }]));
+
+    let schema = comment_strategy_schema_packet(&["Kind1", "MiniSpread"]);
+    let events = deliver(&client, &mut d, &schema);
+    assert!(events.iter().any(|e| matches!(e, crate::Event::Strat(StratEvent::SchemaApplied { kind_count: 2, .. }))));
+    assert!(d.strats().strategy_schema_revision() > old.strats().strategy_schema_revision());
+    let sent = outgoing(&client);
+    let [StratCommand::Snapshot(reply)] = sent.as_slice() else { panic!("expected one strategy reply") };
+    assert!(reply.full);
+    let batch = crate::commands::strategy_serializer::parse_strategy_batch(&reply.data).unwrap();
+    assert_eq!(batch.strategies.len(), 1);
+
+    let mut rows = strategy_test_list(2);
+    rows[1].kind = 2;
+    let full = build_snapshot_from_strategies(100, 43, true, d.strats().strategy_schema().unwrap(), &rows);
+    let events = deliver(&client, &mut d, &full);
+    assert!(events.iter().any(|e| matches!(e, crate::Event::Strat(StratEvent::SnapshotFull { .. }))));
+    assert_eq!(d.snapshot().strategy_snapshot(2).unwrap().kind, 2);
+    assert!(old.strategy_snapshot(2).is_none());
+    deliver(&client, &mut d, &schema);
+    assert!(outgoing(&client).is_empty(), "the deferred request must be consumed once");
+}
+
+#[test]
 fn identity_refresh_retries_auth_without_exposing_a_mixed_pair_or_hot_retry_loop() {
     let (mut client, mut dispatcher, mut pending) = connected_identity();
     let old = dispatcher.snapshot();

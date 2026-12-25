@@ -63,6 +63,10 @@ pub(super) fn poll_server_info(
                         dispatcher.set_session_identity(client.server_info().clone(), client.auth_info().cloned());
                         client.set_domain_ready(true);
                         client.restore_domain_after_reconnect();
+                        // A same-market restart skips Init. SchemaApplied releases the early snapshot request.
+                        if dispatcher.has_pending_strategy_snapshot_request() {
+                            client.strat_schema_request();
+                        }
                         return true;
                     }
                 } else if request.base_info.is_none() && response.method == EngineMethod::BaseCheck {

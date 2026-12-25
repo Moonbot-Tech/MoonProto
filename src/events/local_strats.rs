@@ -142,6 +142,10 @@ impl EventDispatcher {
             .or_else(|| self.local_strategy_snapshot_reply())
     }
 
+    pub(crate) fn has_pending_strategy_snapshot_request(&self) -> bool {
+        self.pending_strategy_snapshot_request_uid.is_some()
+    }
+
     pub(crate) fn pending_or_local_strategy_snapshot_reply(
         &mut self,
     ) -> Option<StrategySnapshotReply> {

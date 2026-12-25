@@ -29,6 +29,12 @@ When the server asks for a client snapshot before Init is complete, the request
 is remembered and answered during post-init resync after the strategy schema and
 owned strategy state are ready.
 
+After a core restart on the same market, keep the existing client. If the
+core asks for strategies during reauthorization, the SDK requests the new
+schema once authentication succeeds and answers with the local list after
+applying that schema. Use `strategy_schema_revision()` to invalidate cached
+editor fields and `SnapshotFull` to refresh the confirmed strategy list.
+
 Init also requests the live strategy schema and stores the decoded schema in
 `StratsState`. Rust consumers read strategy field metadata from the server
 instead of carrying a hardcoded copy of server strategy UI metadata. If the

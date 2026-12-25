@@ -25,9 +25,13 @@ fn fire_test_core_restart() {
     for client in &clients {
         client.streams().subscribe_trades_for(TradesStreamMode::TradesOnly, [&cfg.market]).unwrap();
         let deadline = Instant::now() + cfg.connect_timeout + cfg.wait;
+        let mut initial_full = false;
         loop {
+            initial_full |= client.drain_events().into_iter()
+                .any(|event| matches!(event, Event::Strat(StratEvent::SnapshotFull { .. })));
             if let Some(snapshot) = client.snapshot() {
-                if snapshot.identity_is_current() && snapshot.settings().client_settings.is_some()
+                let schema_revision = snapshot.strats().strategy_schema_revision();
+                if initial_full && schema_revision > 0 && snapshot.identity_is_current() && snapshot.settings().client_settings.is_some()
                     && snapshot.settings().shared_config.is_some() {
                     let market = snapshot.markets().get(&cfg.market).expect("restart: market");
                     if let Some(readers) = snapshot.market_history_readers_for(&market) {
@@ -35,14 +39,14 @@ fn fire_test_core_restart() {
                             let mut rows = Vec::new();
                             reader.copy_last(1, &mut rows);
                             if let Some(row) = rows.first().copied() {
-                                retained.push((market, row, snapshot.auth_info().cloned()));
+                                retained.push((market, row, snapshot.auth_info().cloned(), schema_revision));
                                 break;
                             }
                         }
                     }
                 }
             }
-            assert!(Instant::now() < deadline, "restart: initial identity/settings/trades not ready");
+            assert!(Instant::now() < deadline, "restart: initial identity/settings/trades/strategies not ready, full={initial_full}");
             std::thread::sleep(PUMP_SLICE);
         }
         client.drain_lifecycle_events();
@@ -55,6 +59,8 @@ fn fire_test_core_restart() {
     let mut settings = [false; 2];
     let mut shared_config = [false; 2];
     let mut identity = [false; 2];
+    let mut schema = [false; 2];
+    let mut strategies = [false; 2];
     loop {
         for (i, client) in clients.iter().enumerate() {
             for event in client.drain_lifecycle_events() {
@@ -64,6 +70,8 @@ fn fire_test_core_restart() {
                         settings[i] = false;
                         shared_config[i] = false;
                         identity[i] = false;
+                        schema[i] = false;
+                        strategies[i] = false;
                     }
                     LifecycleEvent::ServerRestart => restarted[i] = true,
                     LifecycleEvent::MarketChanged { .. } => panic!("ordinary restart changed the market"),
@@ -76,6 +84,8 @@ fn fire_test_core_restart() {
                         assert!(error.is_empty(), "restart rejected: {error}"),
                     Event::Settings(SettingsEvent::ClientSettingsUpdated) if connected[i] => settings[i] = true,
                     Event::Settings(SettingsEvent::SharedConfigUpdated) if connected[i] => shared_config[i] = true,
+                    Event::Strat(StratEvent::SchemaApplied { .. }) if connected[i] => schema[i] = true,
+                    Event::Strat(StratEvent::SnapshotFull { .. }) if connected[i] => strategies[i] = true,
                     Event::IdentityUpdated if connected[i] => {
                         identity[i] |= client.snapshot().is_some_and(|snapshot| snapshot.identity_is_current());
                     }
@@ -83,13 +93,17 @@ fn fire_test_core_restart() {
                 }
             }
         }
-        if (0..2).all(|i| connected[i] && restarted[i] && settings[i] && shared_config[i] && identity[i]) { break; }
+        if (0..2).all(|i| connected[i] && restarted[i] && settings[i] && shared_config[i] && identity[i]
+            && schema[i] && strategies[i]) { break; }
         assert!(Instant::now() < deadline,
-            "restart: recovery timed out; connected={connected:?}, restart={restarted:?}, identity={identity:?}, settings={settings:?}, shared={shared_config:?}");
+            "restart: recovery timed out; connected={connected:?}, restart={restarted:?}, identity={identity:?}, settings={settings:?}, shared={shared_config:?}, schema={schema:?}, full={strategies:?}");
         std::thread::sleep(PUMP_SLICE);
     }
     for (i, client) in clients.iter().enumerate() {
         let snapshot = client.snapshot().unwrap();
+        let revision = snapshot.strats().strategy_schema_revision();
+        assert!(revision > retained[i].3, "restart client {i}: stale strategy schema");
+        println!("OK: restart client {i}: strategy schema {} -> {revision}, full strategy list received", retained[i].3);
         assert!(snapshot.identity_is_current());
         assert!(snapshot.auth_info().is_some(), "fresh AuthCheck payload was not published");
         println!("OK: restart client {i}: fresh AuthCheck received; account_metadata_changed={}",

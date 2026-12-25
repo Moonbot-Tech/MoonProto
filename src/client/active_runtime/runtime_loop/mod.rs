@@ -1130,21 +1130,23 @@ mod tests {
         out.extend_from_slice(value.as_bytes());
     }
 
-    fn apply_comment_strategy_schema(dispatcher: &mut crate::events::EventDispatcher) {
+    fn comment_strategy_schema_packet(kinds: &[&str]) -> Vec<u8> {
         use flate2::write::DeflateEncoder;
         use flate2::Compression;
         use std::io::Write;
 
         let mut body = Vec::new();
         body.push(crate::commands::strategy_schema::SCHEMA_FORMAT_VERSION);
-        body.push(1); // kind_count
-        body.push(1); // kind ordinal
-        write_str8(&mut body, "Kind1");
+        body.push(kinds.len() as u8);
+        for (i, name) in kinds.iter().enumerate() {
+            body.push(i as u8 + 1);
+            write_str8(&mut body, name);
+        }
         body.extend_from_slice(&1u16.to_le_bytes()); // field_count
         write_str8(&mut body, "Comment");
         body.push(crate::commands::strategy_serializer::TID_STRING);
         body.push(0);
-        body.push(1); // visible for kind 1
+        body.push((1 << kinds.len()) - 1); // visible for all fixture kinds
 
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(&body).unwrap();
@@ -1156,7 +1158,11 @@ mod tests {
         payload.extend_from_slice(&1u64.to_le_bytes());
         payload.extend_from_slice(&(data.len() as u32).to_le_bytes());
         payload.extend_from_slice(&data);
+        payload
+    }
 
+    fn apply_comment_strategy_schema(dispatcher: &mut crate::events::EventDispatcher) {
+        let payload = comment_strategy_schema_packet(&["Kind1"]);
         let mut out = Vec::new();
         dispatcher.dispatch_into(Command::Strat, &payload, 0, &mut out);
         assert!(out.iter().any(|ev| {

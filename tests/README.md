@@ -117,16 +117,22 @@ Local regressions cover the Delphi wire fixture, truncated/invalid input,
 pre-initialization encrypted delivery, reordering, duplicates, startup recovery,
 client isolation, session reset, and the encrypted check request.
 
-`core_management::fire_test_core_restart` targets a dedicated MoonBot 7.73 N10
-core and requires `allow_mutation=true`. It sends one restart request, checks
-addressed errors, then waits for reconnection and both settings snapshots.
-It makes no settings requests: Active Lib must recover them automatically even
-when authorization returns before the core accepts application requests.
-It does not require `ServerRestart`, which a full reconnect may not emit.
+`core_management::fire_test_core_restart` requires a dedicated MoonBot 7.73 N10+
+test core and `allow_mutation=true`. One of two clients requests a process restart.
+Both clients must detect the restart, reconnect, refresh their identity and both
+settings snapshots, retain trade history, apply a newer strategy schema revision
+and receive a full strategy list. Neither client requests a manual refresh.
 Run it separately from the full profile:
 
 ```powershell
 cargo test --release --features diagnostics --test fire_test core_management::fire_test_core_restart -- --exact --ignored --nocapture
+```
+
+To reproduce a strategy snapshot request arriving before the new process
+passes authentication, run the offline runtime test without a live core.
+
+```powershell
+cargo test --lib restart_resumes_early_strategy_request
 ```
 
 ## Runtime / Protocol Unit Tests
