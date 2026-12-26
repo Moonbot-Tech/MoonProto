@@ -495,7 +495,7 @@ fn diff_updates_inserts_and_deletes_applied_levels() {
             seq: 2,
             is_full: false,
             book_kind: 0,
-            buys: vec![level(100.0, 2.0), level(98.0, 4.0)],
+            buys: vec![level(101.0, 1.0), level(100.0, 2.0), level(98.0, 4.0)],
             sells: vec![level(101.0, 0.0), level(103.0, 3.0)],
         },
         1010,
@@ -505,6 +505,10 @@ fn diff_updates_inserts_and_deletes_applied_levels() {
     assert_eq!(
         book.buys,
         vec![
+            OrderBookLevel {
+                rate: 101.0,
+                quantity: 1.0
+            },
             OrderBookLevel {
                 rate: 100.0,
                 quantity: 2.0

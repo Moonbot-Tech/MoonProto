@@ -154,7 +154,7 @@ pub(crate) fn apply_order_book_diff_keep_zero_with_eps(
     let mut cut_price = -1.0;
     for level in shrink {
         let rate = level.rate as f64;
-        if rate > eps.eps_m {
+        if rate > eps.eps_m && (level.quantity as f64) > eps.eps {
             cut_price = rate;
             break;
         }
