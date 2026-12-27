@@ -460,7 +460,8 @@ During initial startup, `AuthCheck` follows the MoonBot core result ordering: a 
 the next init step even if the optional account payload cannot be parsed. When
 the payload is valid, `client.auth_info()` contains
 the parsed account metadata (`account_id`, `btc_address`, sub-account flag,
-transfer payload limit, and Hyperliquid DEX tail). When a successful AuthCheck
+[Binance Portfolio Margin](balances.md#binance-portfolio-margin), transfer
+payload limit, and Hyperliquid DEX selection). When a successful AuthCheck
 payload is malformed, `auth_check_ok` remains true, `auth_info` stays `None`,
 and an internal non-fatal parse note is recorded.
 

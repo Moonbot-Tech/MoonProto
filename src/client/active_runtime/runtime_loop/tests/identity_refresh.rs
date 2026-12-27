@@ -20,6 +20,25 @@ fn begin_auth(client: &mut Client, dispatcher: &mut crate::events::EventDispatch
 }
 
 #[test]
+fn binance_portfolio_margin_follows_the_authenticated_core_process() {
+    let (mut client, mut dispatcher, mut pending) = connected_identity();
+    for (token, mode) in [(2, Some(true)), (3, Some(false)), (4, Some(true)), (5, None)] {
+        client.peer_app_token = token;
+        begin_auth(&mut client, &mut dispatcher, &mut pending);
+        assert!(dispatcher.snapshot().auth_info().is_none());
+        let uid = pending.server_info.as_ref().unwrap().request_uid;
+        let mut reply = identity_auth_response(uid, 0);
+        // Captured from the core's offline Binance PM test, including a nonzero 64-bit referral.
+        reply.data = vec![0; 17];
+        reply.data.extend_from_slice(&[0xb0, 4, 0, 0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1]);
+        reply.data.extend(mode.map(u8::from));
+        client.pending_api.api_pending.dispatch(reply);
+        assert!(poll_server_info(&mut client, &mut pending, &mut dispatcher));
+        assert_eq!(dispatcher.snapshot().auth_info().unwrap().binance_portfolio_margin, mode);
+    }
+}
+
+#[test]
 fn restart_resumes_early_strategy_request_with_the_new_schema() {
     use crate::commands::strat::{build_snapshot_from_strategies, build_snapshot_request, StratCommand};
     use crate::events::{ActiveDispatchContext, EventDispatcher};

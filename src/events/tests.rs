@@ -1094,6 +1094,7 @@ fn snapshot_carries_session_identity_set_after_init() {
         known_dexes: Vec::new(),
         hl_dex_market: None,
         hl_spot_market: None,
+        binance_portfolio_margin: None,
     };
     d.set_session_identity(server.clone(), Some(auth.clone()));
 
@@ -1138,6 +1139,7 @@ fn identity_snapshot_shares_arc_no_per_publish_clone() {
         known_dexes: Vec::new(),
         hl_dex_market: None,
         hl_spot_market: None,
+        binance_portfolio_margin: None,
     };
     d.set_session_identity(
         ServerInfo {

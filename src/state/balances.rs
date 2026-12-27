@@ -22,11 +22,11 @@ pub enum AccountTotals {
     Unknown,
     /// Single-Asset. Count the trading balance once per account and base currency.
     Currency,
-    /// Multi-Assets. Count this USD wallet once per account across USDT and USDC cores.
+    /// Multi-Assets or Portfolio Margin. Count once per account across USDT and USDC cores.
     SharedUsd {
         /// Available account balance in USD.
         available_usd: f64,
-        /// Wallet balance in USD, excluding unrealized PnL.
+        /// Multi-Assets wallet balance or Portfolio Margin `actualEquity`, in USD.
         wallet_usd: f64,
     },
 }

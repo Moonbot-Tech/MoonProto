@@ -752,6 +752,7 @@ mod auth_check_tests {
         assert_eq!(resp.account_id, "acc");
         assert!(resp.recvd_max_payload.is_none());
         assert!(resp.known_dexes.is_empty());
+        assert_eq!(resp.binance_portfolio_margin, None);
     }
 
     #[test]
@@ -787,6 +788,22 @@ mod auth_check_tests {
         assert_eq!(resp.known_dexes[1].collateral_token, 360);
         assert_eq!(resp.hl_dex_market, Some(HyperDexIndex::from_byte(7)));
         assert_eq!(resp.hl_spot_market, Some(HyperDexIndex::from_byte(3)));
+        assert_eq!(resp.binance_portfolio_margin, None);
+
+        // The referral itself can end in 1. Neither it nor a short tail is a PM flag.
+        let start = data.len();
+        data.extend_from_slice(&0x0102_0304_0506_0708i64.to_le_bytes());
+        for end in start..=data.len() {
+            assert_eq!(parse_auth_check_response(&data[..end]).unwrap().binance_portfolio_margin, None);
+        }
+        for (flag, expected) in [(1, Some(true)), (0, Some(false)), (2, None)] {
+            let mut extended = data.clone();
+            extended.extend_from_slice(&[flag, 1]); // an unrelated future field follows the flag
+            let auth = parse_auth_check_response(&extended).unwrap();
+            assert_eq!(auth.binance_portfolio_margin, expected);
+            assert_eq!(auth.known_dexes, resp.known_dexes);
+            assert_eq!(auth.hl_spot_market, resp.hl_spot_market);
+        }
     }
 
     #[test]

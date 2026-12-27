@@ -262,6 +262,23 @@ the MoonBot core mutates live market state. For selected-market UI, keep a
 When applying `max_value`, a zero or near-zero incoming value does not erase a
 previously known non-zero value on the live market.
 
+## Binance Portfolio Margin
+
+Starting with **MoonBot 7.77 A6**, a Binance USD-M core with Portfolio Margin
+support reports the mode of its main account at login. Read it on the same
+snapshot as the account ID. Refresh the display on `Event::IdentityUpdated`.
+
+```rust
+let pm = snapshot.auth_info().and_then(|auth| auth.binance_portfolio_margin);
+```
+
+- `Some(true)` means Portfolio Margin is active.
+- `Some(false)` means Portfolio Margin is off. Multi-Assets can still be active.
+- `None` means the mode is unavailable, including during reauthorization.
+
+Use this flag for the account label. Use `account_totals` for grouping balances.
+Both Portfolio Margin and Multi-Assets can report `SharedUsd`.
+
 ## Binance Futures totals
 
 MoonBot **7.77 A2** reports which funds a Binance USD-M core represents.
@@ -272,17 +289,19 @@ scope and both USD amounts during automatic balance recovery.
 | `moonproto::AccountTotals` | Values for available / total | Count once per |
 |---|---|---|
 | `Currency` (Single-Asset) | `global().btc_balance_total` / `global().btc_balance_full` converted from the core's base currency | Binance Futures UID and base currency |
-| `SharedUsd { available_usd, wallet_usd }` (Multi-Assets) | The supplied USD pair, including a zero wallet balance | Binance Futures UID across USDT and USDC |
+| `SharedUsd { available_usd, wallet_usd }` (Multi-Assets or Portfolio Margin) | The supplied USD pair, including a zero wallet balance | Binance Futures UID across USDT and USDC |
 | `Unknown` | No confirmed scope. Keep the existing fallback and avoid inferring the mode from matching amounts. | No additional grouping information |
 
 Use the exchange account UID (`binance_account_id`) only when known.
 For one UID with two USDT cores and one USDC core, Single-Asset contributes
-one USDT wallet plus one USDC wallet after conversion. Multi-Assets contributes
+one USDT wallet plus one USDC wallet after conversion. Either shared mode contributes
 one shared wallet. Take both values from the same current reading. Never add a
 second trading balance to the shared USD total or convert it using the core's
 base currency again. Keep spot and COIN-M wallets separate.
 
-`wallet_usd` excludes unrealized PnL. Zero is a valid balance in either mode.
+In Multi-Assets, `wallet_usd` excludes unrealized PnL. For Portfolio Margin the
+core supplies `actualEquity` as `wallet_usd` and available margin as `available_usd`.
+Zero is a valid balance.
 Keep using the original trading fields for order sizing. For example, a trading
 wallet of 6 BNFCR can coexist with an account wallet of 10 USD.
 

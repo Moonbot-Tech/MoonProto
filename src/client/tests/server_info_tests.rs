@@ -158,6 +158,7 @@ fn set_auth_info_updates_storage_and_is_retrievable_via_getter() {
         known_dexes: Vec::new(),
         hl_dex_market: Some(HyperDexIndex::from_byte(1)),
         hl_spot_market: Some(HyperDexIndex::DEFAULT),
+        binance_portfolio_margin: Some(true),
     };
 
     client.set_auth_info(auth.clone());

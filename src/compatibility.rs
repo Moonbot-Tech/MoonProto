@@ -20,8 +20,10 @@ pub struct CoreCompatibility {
 /// ```
 pub const fn core_compatibility() -> CoreCompatibility {
     CoreCompatibility {
-        minimum_core_version: "7.77 A4",
-        comment: "7.77 A4 lets terminals read and change the core's Telegram message prefix and command address. \
+        minimum_core_version: "7.77 A6",
+        comment: "7.77 A6 reports Portfolio Margin in Binance USD-M account metadata when built with PM support. \
+                  When the core omits the mode, binance_portfolio_margin is None. \
+                  7.77 A4 lets terminals read and change the core's Telegram message prefix and command address. \
                   Earlier builds omit TelegramState.bot_name. \
                   7.77 A2 reports Binance Futures wallet scope and shared USD balances. \
                   Without this information the scope is Unknown and trading balances remain available. \

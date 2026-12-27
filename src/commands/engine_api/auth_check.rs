@@ -82,18 +82,14 @@ impl HyperDexIndex {
 
 /// Decoded `EngineMethod::AuthCheck` response.
 ///
-/// This is per-account data: exchange account id, wallet/address strings,
-/// sub-account flag, and optional Hyperliquid DEX metadata. Older servers may
-/// omit the optional tail fields.
-///
-/// Source: `MoonProtoEngine.pas:605-639`.
+/// Account identity and exchange-specific settings for the current core session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthCheckResponse {
     /// Binance account id when the connected server uses Binance; otherwise 0.
     pub binance_account_id: i64,
     /// BTC address attached to the account.
     pub btc_address: String,
-    /// Spot referral config. Usually zero.
+    /// Legacy 32-bit referral slot. Current cores send zero.
     pub spot_ref: i32,
     /// `true` for sub-accounts.
     pub is_sub_account: bool,
@@ -107,6 +103,9 @@ pub struct AuthCheckResponse {
     pub hl_dex_market: Option<HyperDexIndex>,
     /// Current active Hyperliquid spot DEX index.
     pub hl_spot_market: Option<HyperDexIndex>,
+    /// Binance USD-M Portfolio Margin on the core's main account.
+    /// `None` means the core did not report a mode. Multi-Assets alone is `Some(false)`.
+    pub binance_portfolio_margin: Option<bool>,
 }
 
 /// Parse `EngineResponse.data` for `EngineMethod::AuthCheck`.
@@ -175,10 +174,17 @@ pub(crate) fn parse_auth_check_response(data: &[u8]) -> Option<AuthCheckResponse
             pos += 1;
             if pos < data.len() {
                 hl_spot_market = Some(HyperDexIndex::from_byte(data[pos]));
-                // pos += 1;  // no longer used
+                pos += 1;
             }
         }
     }
+
+    // The 64-bit SpotRef follows both DEX indices, separate from the legacy i32 above.
+    let binance_portfolio_margin = match data.get(pos + std::mem::size_of::<i64>()) {
+        Some(1) => Some(true),
+        Some(0) => Some(false),
+        _ => None,
+    };
 
     Some(AuthCheckResponse {
         binance_account_id,
@@ -190,5 +196,6 @@ pub(crate) fn parse_auth_check_response(data: &[u8]) -> Option<AuthCheckResponse
         known_dexes,
         hl_dex_market,
         hl_spot_market,
+        binance_portfolio_margin,
     })
 }
