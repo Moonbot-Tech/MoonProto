@@ -644,20 +644,69 @@ fn peer_app_token_changes_world_but_server_token_does_not() {
 #[test]
 fn mirror_parks_until_market_exists_then_attaches_without_network_repair() {
     let mut orders = OrderState::new();
-    let (_, repairs) = apply(
-        &mut orders,
-        image(19, 1, desc("NEWCOIN"), state(OrderWorkerStatus::BuySet, 1)),
-        APP_TOKEN,
-        false,
-    );
+    let description = OrderDescription::for_test("NEWCOIN", true, false);
+    let first = image(19, 1, description.clone(), state(OrderWorkerStatus::BuySet, 1));
+    let (events, repairs) = apply(&mut orders, first.clone(), APP_TOKEN, false);
+    assert!(matches!(events.as_slice(), [OrderEvent::ParkedChanged]));
     assert!(repairs.is_empty());
-    assert!(orders.get(19).is_none());
-    assert!(orders.mirrors.contains_key(&19));
+    let held = orders.snapshot();
+    assert!(held.is_empty() && held.get(19).is_none());
+    assert_eq!(held.parked(), &[ParkedOrder {
+        uid: 19, market_name: "NEWCOIN".into(), emulator_mode: true, is_terminal: false,
+    }]);
+    assert!(apply(&mut orders, first, APP_TOKEN, false).0.is_empty());
+    let latest = image(19, 2, description, state(OrderWorkerStatus::SellSet, 2));
+    assert!(apply(&mut orders, latest, APP_TOKEN, false).0.is_empty());
+    assert!(std::ptr::eq(held.parked(), orders.parked()));
 
     let mut events = Vec::new();
     orders.rescan_parked(2_000, &|market| market == "NEWCOIN", &mut |event| events.push(event));
-    assert!(matches!(events.as_slice(), [OrderEvent::Created(order)] if order.uid == 19));
-    assert!(orders.get(19).is_some());
+    assert!(matches!(events.as_slice(), [OrderEvent::Created(order), OrderEvent::ParkedChanged]
+        if order.uid == 19 && order.status == OrderWorkerStatus::SellSet && order.emulator_mode));
+    assert!(orders.parked().is_empty() && orders.get(19).is_some());
+    assert_eq!(held.parked().len(), 1);
+}
+
+#[test]
+fn parked_order_can_finish_before_its_market_arrives() {
+    let mut orders = OrderState::new();
+    let description = desc("NEWCOIN");
+    let live = image(20, 1, description.clone(), state(OrderWorkerStatus::SellSet, 1));
+    apply(&mut orders, live.clone(), APP_TOKEN, false);
+    let held = orders.snapshot();
+    let done = state(OrderWorkerStatus::SellDone, 1);
+    let update = patch(20, 2, state_hash(2, &description, &done), 1 << OSEC_PHASE, done);
+    let (events, repairs) = apply(&mut orders, update, APP_TOKEN, false);
+    assert!(repairs.is_empty());
+    assert!(matches!(events.as_slice(), [OrderEvent::ParkedChanged]));
+    assert!(apply(&mut orders, live, APP_TOKEN, false).0.is_empty());
+    assert!(orders.parked()[0].is_terminal && !held.parked()[0].is_terminal);
+    let mut events = Vec::new();
+    orders.rescan_parked(2_000, &|_| true, &mut |event| events.push(event));
+    assert!(orders.parked().is_empty());
+    assert!(orders.get(20).unwrap().job_is_done);
+    assert!(orders.drain_pending_removals_due(2_399).is_empty());
+    assert_eq!(orders.drain_pending_removals_due(2_400)[0].uid, 20);
+}
+
+#[test]
+fn parked_orders_leave_on_gone_reattachment_or_a_new_core() {
+    let mut orders = OrderState::new();
+    let row = |uid| image(uid, 1, desc("NEWCOIN"), state(OrderWorkerStatus::BuySet, 1));
+    for uid in 1..=3 {
+        apply(&mut orders, row(uid), APP_TOKEN, false);
+    }
+    let gone = TradeCommand::OrderNotFound(header(46, 2));
+    assert!(matches!(apply(&mut orders, gone, APP_TOKEN, false).0.as_slice(), [OrderEvent::ParkedChanged]));
+    assert!(apply(&mut orders, row(2), APP_TOKEN, false).0.is_empty());
+    assert_eq!(orders.parked().len(), 2);
+    let (events, _) = apply(&mut orders, row(1), APP_TOKEN, true);
+    assert!(events.iter().any(|ev| matches!(ev, OrderEvent::ParkedChanged)));
+    assert!(orders.get(1).is_some());
+    assert!(matches!(orders.parked(), [row] if row.uid == 3));
+    let (events, _) = apply(&mut orders, row(4), APP_TOKEN + 1, true);
+    assert!(events.iter().any(|ev| matches!(ev, OrderEvent::ParkedChanged)));
+    assert!(orders.parked().is_empty());
 }
 
 #[test]

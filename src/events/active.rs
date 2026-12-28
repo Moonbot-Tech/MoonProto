@@ -260,7 +260,8 @@ impl EventDispatcher {
         if new_core {
             self.strategy_history.interrupt();
             self.report_charts.interrupt();
-            self.orders.interrupt_stop_losses();
+            // A new directory can arrive before the new process sends its first order.
+            self.orders.ensure_world(ctx.peer_app_token, &mut |event| out.push(Event::Order(event)));
             self.strats.clear_runtime();
             self.news.clear_for_new_world();
             self.markets.clear_session_profits_for_new_world();

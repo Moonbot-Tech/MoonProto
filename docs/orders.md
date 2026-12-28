@@ -33,6 +33,11 @@ for event in client.drain_events() {
                     redraw_all_orders(state.orders().iter());
                 }
             }
+            OrderEvent::ParkedChanged => {
+                if let Some(state) = client.snapshot() {
+                    redraw_waiting_orders(state.orders().parked());
+                }
+            }
             _ => {
                 if let Some(order) = order_event.order() {
                     redraw_order(order);
@@ -48,6 +53,32 @@ and `Removed`, so an event-driven UI does not lose the final terminal status if
 the latest snapshot has already removed the order from the live list. UI code
 that already redraws at its own frame rate can still ignore individual events
 and read the latest snapshot each frame.
+
+## Orders waiting for a market
+
+An order can arrive before its market appears in the local directory. The SDK
+keeps applying updates and automatically requests a directory refresh. Orders
+share the existing refresh request and its 30-second retry interval. If a
+successful reply still omits a market, its orders remain visible in `parked()`
+until the market arrives or the orders leave the replica.
+
+```rust
+let waiting = snapshot.orders().parked();
+for row in waiting.iter().filter(|row| !row.is_terminal && !row.emulator_mode) {
+    println!("Order {} is waiting for {}", row.uid, row.market_name);
+}
+```
+
+`parked()` borrows a slice of `moonproto::state::ParkedOrder`. The example
+excludes finished and emulated orders. Each UID has its own row, even when
+several orders share a market. Read the slice on first display and again on
+`OrderEvent::ParkedChanged`. This event can cover several rows.
+
+`get()`, `iter()`, `len()` and `is_empty()` describe only orders attached to
+markets. Once a market arrives, `Created` carries the latest state for that
+UID. It can represent an earlier order, including one that has already finished.
+Reconnecting to the same core preserves the list. A new core process clears it.
+An empty waiting list alone cannot establish that every order has arrived.
 
 ## Orders History
 
@@ -314,6 +345,7 @@ pub enum OrderEvent {
     Removed(Arc<Order>),
     TracePoint { uid: u64 },
     CorridorChanged(u64),
+    ParkedChanged,
     Snapshot,
 }
 ```

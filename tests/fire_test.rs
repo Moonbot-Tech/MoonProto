@@ -3901,6 +3901,7 @@ fn order_event_kind(ev: &OrderEvent) -> &'static str {
         OrderEvent::Removed(_) => "Removed",
         OrderEvent::TracePoint { .. } => "TracePoint",
         OrderEvent::CorridorChanged(_) => "CorridorChanged",
+        OrderEvent::ParkedChanged => "ParkedChanged",
         OrderEvent::Snapshot => "Snapshot",
         OrderEvent::Ignored { .. } => "Ignored",
     }

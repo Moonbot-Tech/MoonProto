@@ -130,7 +130,7 @@ impl EventDispatcher {
         let server_time_delta = self.current_server_time_delta();
         let markets = &self.markets;
         let market_exists = |name: &str| markets.get(name).is_some();
-        self.orders.apply_protocol(
+        let needs_markets = self.orders.apply_protocol(
             command,
             now_ms,
             self.last_known_server_token,
@@ -140,6 +140,9 @@ impl EventDispatcher {
             &mut |event| out.push(Event::Order(event)),
             &mut self.order_repairs,
         );
+        if needs_markets {
+            self.markets.markets_list_refresh_needed = true;
+        }
     }
 
     pub(super) fn rescan_parked_orders(&mut self, now_ms: i64, out: &mut Vec<Event>) {

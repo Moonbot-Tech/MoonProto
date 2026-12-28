@@ -3,11 +3,15 @@
 use super::*;
 
 impl OrderState {
-    pub(super) fn mark_pending_removal(&mut self, uid: u64, now_ms: i64, delay_ms: i64) {
+    pub(super) fn mark_pending_removal(&mut self, uid: u64, now_ms: i64) {
         let Some(order) = self.read.map.get(&uid) else {
             return;
         };
-        let due_ms = now_ms.saturating_add(delay_ms.max(0));
+        let due_ms = if order.status == OrderWorkerStatus::SellDone {
+            now_ms.saturating_add(SELL_DONE_REMOVAL_GRACE_MS)
+        } else {
+            now_ms
+        };
         if let Some(existing) = self
             .pending_removals
             .iter_mut()

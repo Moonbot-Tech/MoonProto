@@ -77,6 +77,16 @@ struct PendingRemoval {
     instance_id: u64,
 }
 
+/// A known order waiting for its market to appear in the local directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParkedOrder {
+    pub uid: u64,
+    pub market_name: String,
+    pub emulator_mode: bool,
+    /// A finished order can still be waiting for its final update to be displayed.
+    pub is_terminal: bool,
+}
+
 /// Persistent read model published to application snapshots.
 ///
 /// `im::HashMap` keeps snapshot clones O(1) and copies only the changed trie
@@ -85,6 +95,7 @@ struct PendingRemoval {
 #[derive(Debug, Clone)]
 pub struct Orders {
     map: im::HashMap<u64, Arc<Order>>,
+    parked: Option<Arc<Vec<ParkedOrder>>>,
     eps_profile: EpsProfile,
 }
 
@@ -92,6 +103,7 @@ impl Default for Orders {
     fn default() -> Self {
         Self {
             map: im::HashMap::new(),
+            parked: None,
             eps_profile: EpsProfile::default(),
         }
     }
@@ -202,7 +214,7 @@ impl OrderState {
     }
 
     /// Apply one parsed order-channel command with the current transport/world
-    /// identity. Follow-up repairs are returned separately from UI events.
+    /// identity. Returns true when a new waiting order needs a market list refresh.
     pub(crate) fn apply_protocol(
         &mut self,
         command: TradeCommand,
@@ -213,16 +225,17 @@ impl OrderState {
         market_exists: &dyn Fn(&str) -> bool,
         events: &mut impl FnMut(OrderEvent),
         repairs: &mut Vec<OrderRepair>,
-    ) {
+    ) -> bool {
         if server_token == 0 {
-            return;
+            return false;
         }
         self.ensure_world(peer_app_token, events);
+        let mut needs_markets = false;
 
         match command {
             TradeCommand::OrderImage(image) => {
                 let hash = state_hash(image.state_rev, &image.desc, &image.state);
-                self.merge_state(
+                needs_markets = self.merge_state(
                     image.header.uid,
                     image.state_rev,
                     hash,
@@ -235,18 +248,20 @@ impl OrderState {
                     repairs,
                 );
             }
-            TradeCommand::OrderPatch(patch) => self.merge_state(
-                patch.header.uid,
-                patch.state_rev,
-                patch.state_hash,
-                patch.section_mask,
-                patch.state,
-                None,
-                market_exists,
-                now_ms,
-                events,
-                repairs,
-            ),
+            TradeCommand::OrderPatch(patch) => {
+                self.merge_state(
+                    patch.header.uid,
+                    patch.state_rev,
+                    patch.state_hash,
+                    patch.section_mask,
+                    patch.state,
+                    None,
+                    market_exists,
+                    now_ms,
+                    events,
+                    repairs,
+                );
+            }
             TradeCommand::OrdersSnapshot(snapshot) => {
                 let mut catalog = Vec::with_capacity(snapshot.records.len());
                 for record in snapshot.records {
@@ -255,7 +270,7 @@ impl OrderState {
                         order_id: record.order_id,
                         state_rev: record.state_rev,
                     });
-                    self.merge_state(
+                    needs_markets |= self.merge_state(
                         record.order_id,
                         record.state_rev,
                         hash,
@@ -310,9 +325,13 @@ impl OrderState {
             }
             _ => {}
         }
+        if needs_markets {
+            events(OrderEvent::ParkedChanged);
+        }
+        needs_markets
     }
 
-    fn ensure_world(&mut self, peer_app_token: u64, events: &mut impl FnMut(OrderEvent)) {
+    pub(crate) fn ensure_world(&mut self, peer_app_token: u64, events: &mut impl FnMut(OrderEvent)) {
         if peer_app_token == 0 || peer_app_token == self.world_app_token {
             return;
         }
@@ -320,6 +339,9 @@ impl OrderState {
             events(OrderEvent::Removed(Arc::clone(order)));
         }
         self.interrupt_stop_losses();
+        if self.read.parked.take().is_some() {
+            events(OrderEvent::ParkedChanged);
+        }
         self.read.map.clear();
         self.mirrors.clear();
         self.pending_removals.clear();
@@ -339,40 +361,50 @@ impl OrderState {
         market_exists: &dyn Fn(&str) -> bool,
         events: &mut impl FnMut(OrderEvent),
     ) {
-        let parked: Vec<u64> = self
-            .mirrors
-            .iter()
-            .filter(|(uid, mirror)| {
-                !self.read.map.contains_key(uid) && market_exists(&mirror.desc.market_name())
-            })
-            .map(|(uid, _)| *uid)
-            .collect();
-        for uid in parked {
-            let instance_id = Self::allocate_instance_id();
-            let Some(mirror) = self.mirrors.get(&uid) else {
-                continue;
-            };
-            let exact_terminal = mirror.is_exact() && mirror.state.is_terminal();
-            let order = Order::from_canonical(
-                uid,
-                &mirror.desc,
-                instance_id,
-                self.route_currency,
-                self.route_platform,
-                &mirror.state,
-            );
-            let order = Arc::new(order);
-            self.read.map.insert(uid, Arc::clone(&order));
-            events(OrderEvent::Created(order));
-            if exact_terminal {
-                let delay = if self.read.map[&uid].status == OrderWorkerStatus::SellDone {
-                    SELL_DONE_REMOVAL_GRACE_MS
-                } else {
-                    0
-                };
-                self.mark_pending_removal(uid, now_ms, delay);
+        let Some(mut parked) = self.read.parked.take() else { return };
+        let before = parked.len();
+        Arc::make_mut(&mut parked).retain(|row| {
+            if !market_exists(&row.market_name) {
+                return true;
             }
+            self.attach(row.uid, now_ms, events);
+            false
+        });
+        if parked.len() != before {
+            events(OrderEvent::ParkedChanged);
         }
+        if !parked.is_empty() {
+            self.read.parked = Some(parked);
+        }
+    }
+
+    fn attach(&mut self, uid: u64, now_ms: i64, events: &mut impl FnMut(OrderEvent)) {
+        let mirror = &self.mirrors[&uid];
+        let order = Arc::new(Order::from_canonical(
+            uid,
+            &mirror.desc,
+            Self::allocate_instance_id(),
+            self.route_currency,
+            self.route_platform,
+            &mirror.state,
+        ));
+        let terminal = order.status.is_terminal() && mirror.is_exact();
+        self.read.map.insert(uid, Arc::clone(&order));
+        events(OrderEvent::Created(order));
+        if terminal {
+            self.mark_pending_removal(uid, now_ms);
+        }
+    }
+
+    fn remove_parked(&mut self, uid: u64, events: &mut impl FnMut(OrderEvent)) {
+        let Some(rows) = &mut self.read.parked else { return };
+        let Some(index) = rows.iter().position(|row| row.uid == uid) else { return };
+        if rows.len() == 1 {
+            self.read.parked = None;
+        } else {
+            Arc::make_mut(rows).swap_remove(index);
+        }
+        events(OrderEvent::ParkedChanged);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -388,16 +420,16 @@ impl OrderState {
         now_ms: i64,
         events: &mut impl FnMut(OrderEvent),
         repairs: &mut Vec<OrderRepair>,
-    ) {
+    ) -> bool {
         let is_image = desc.is_some();
         let is_new = !self.mirrors.contains_key(&order_id);
         if is_new {
             if self.is_tombstoned(order_id) {
-                return;
+                return false;
             }
             let Some(desc) = desc else {
                 push_repair(repairs, order_id, 0);
-                return;
+                return false;
             };
             self.mirrors.insert(order_id, OrderMirror::new(desc));
         } else if let Some(desc) = desc.as_ref() {
@@ -407,12 +439,12 @@ impl OrderState {
                 .is_some_and(|mirror| mirror.desc != *desc)
             {
                 log::warn!(target: "moonproto::orders", "drop order image {}: description mismatch", order_id);
-                return;
+                return false;
             }
         }
 
+        let mirror = self.mirrors.get_mut(&order_id).expect("mirror exists");
         let (applied_mask, exact) = {
-            let mirror = self.mirrors.get_mut(&order_id).expect("mirror exists");
             let previous_rev = mirror.replica_rev();
             if revision > previous_rev {
                 mirror.expected_hash = expected_hash;
@@ -446,54 +478,40 @@ impl OrderState {
             (applied_mask, exact)
         };
 
-        let should_attach = !self.read.map.contains_key(&order_id)
-            && self
-                .mirrors
-                .get(&order_id)
-                .is_some_and(|mirror| market_exists(&mirror.desc.market_name()));
-        if applied_mask == 0 && !should_attach {
-            return;
-        }
-        if should_attach {
-            let instance_id = Self::allocate_instance_id();
-            let mirror = self.mirrors.get(&order_id).expect("mirror exists");
-            let order = Order::from_canonical(
-                order_id,
-                &mirror.desc,
-                instance_id,
-                self.route_currency,
-                self.route_platform,
-                &mirror.state,
-            );
-            let order = Arc::new(order);
-            self.read.map.insert(order_id, Arc::clone(&order));
-            events(OrderEvent::Created(order));
+        if is_new || !self.read.map.contains_key(&order_id) {
+            let market_name = mirror.desc.market_name();
+            if market_exists(&market_name) {
+                if !is_new {
+                    self.remove_parked(order_id, events);
+                }
+                self.attach(order_id, now_ms, events);
+            } else if is_new {
+                let rows = self.read.parked.get_or_insert_with(Default::default);
+                Arc::make_mut(rows).push(ParkedOrder {
+                    uid: order_id,
+                    market_name,
+                    emulator_mode: mirror.desc.emulator(),
+                    is_terminal: mirror.state.is_terminal(),
+                });
+                return true;
+            } else if applied_mask & (1 << OSEC_PHASE) != 0 {
+                let rows = self.read.parked.as_mut().expect("unattached mirror");
+                let terminal = mirror.state.is_terminal();
+                if let Some(i) = rows.iter().position(|row| row.uid == order_id && row.is_terminal != terminal) {
+                    Arc::make_mut(rows)[i].is_terminal = terminal;
+                    events(OrderEvent::ParkedChanged);
+                }
+            }
         } else if applied_mask != 0 {
-            let (mirrors, read) = (&self.mirrors, &mut self.read);
-            let Some(mirror) = mirrors.get(&order_id) else {
-                return;
-            };
-            let Some(entry) = read.map.get_mut(&order_id) else {
-                return;
-            };
+            let entry = self.read.map.get_mut(&order_id).unwrap();
             Arc::make_mut(entry).apply_canonical(&mirror.state, applied_mask);
+            let terminal = exact && entry.status.is_terminal();
             events(OrderEvent::Updated(Arc::clone(entry)));
+            if terminal {
+                self.mark_pending_removal(order_id, now_ms);
+            }
         }
-
-        if exact
-            && self
-                .read
-                .map
-                .get(&order_id)
-                .is_some_and(|order| order.status.is_terminal())
-        {
-            let delay = if self.read.map[&order_id].status == OrderWorkerStatus::SellDone {
-                SELL_DONE_REMOVAL_GRACE_MS
-            } else {
-                0
-            };
-            self.mark_pending_removal(order_id, now_ms, delay);
-        }
+        false
     }
 
     fn process_cold_page(
@@ -561,6 +579,8 @@ impl OrderState {
         self.record_tombstone(order_id);
         if let Some(order) = self.remove_order_arc(order_id) {
             events(OrderEvent::Removed(order));
+        } else {
+            self.remove_parked(order_id, events);
         }
     }
 }

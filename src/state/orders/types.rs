@@ -284,6 +284,8 @@ pub enum OrderEvent {
     TracePoint { uid: u64 },
     /// Corridor state changed.
     CorridorChanged(u64),
+    /// The waiting list changed. Read the latest `snapshot.orders().parked()`.
+    ParkedChanged,
     /// A canonical snapshot/catalog page was applied.
     Snapshot,
     /// Command was ignored by the low-level order state machine.
@@ -299,7 +301,7 @@ impl OrderEvent {
             Self::TracePoint { uid } | Self::CorridorChanged(uid) => Some(*uid),
             #[cfg(any(test, feature = "diagnostics"))]
             Self::Ignored { uid, .. } => Some(*uid),
-            Self::Snapshot => None,
+            Self::Snapshot | Self::ParkedChanged => None,
         }
     }
 

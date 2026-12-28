@@ -1,6 +1,6 @@
 //! Read-only accessors for the orders read-model.
 
-use super::{MarketPositionProtection, Order, Orders, PositionProtectionSide};
+use super::{MarketPositionProtection, Order, Orders, ParkedOrder, PositionProtectionSide};
 use crate::commands::trade::{OrderWorkerStatus, PositionFilter};
 use std::sync::Arc;
 
@@ -12,6 +12,12 @@ impl Orders {
     /// Clear an application-owned read model.
     pub fn clear(&mut self) {
         self.map.clear();
+        self.parked = None;
+    }
+
+    /// Orders waiting for a local market. These are separate from `iter()`, `get()` and `len()`.
+    pub fn parked(&self) -> &[ParkedOrder] {
+        self.parked.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Remove one order from an application-owned read model.

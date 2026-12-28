@@ -1232,18 +1232,46 @@ fn unknown_indexed_market_price_requests_markets_list() {
 
 #[test]
 // parity: MoonBot MoonProtoEngine.pas:GetMarketsList (NewMarkets)
-fn new_market_list_refresh_requests_immediate_prices() {
+fn parked_orders_refresh_markets_and_attach_without_another_order_request() {
+    use crate::commands::trade::{BaseCommandHeader, OrderDescription};
+    use crate::state::OrderEvent;
+
     let mut client = dummy_client();
     client.set_domain_ready(true);
     client.auth_status = AuthStatus::AuthDone;
     client.authorized = true;
+    client.server_token = 1;
+    client.peer_app_token = 2;
 
     let mut dispatcher = EventDispatcher::new();
     dispatcher.markets.apply_markets_list(MarketsListResponse {
         markets: vec![test_market("BTCUSDT")],
         corr_markets: vec![],
     });
-    dispatcher.markets.markets_list_refresh_needed = true;
+    let mut out = Vec::new();
+    let mut actions = Vec::new();
+    let ctx = crate::events::ActiveDispatchContext::from_client(&client);
+    let mut page = Vec::new();
+    BaseCommandHeader { cmd_id: 43, ver: 4, uid: 0 }.write(&mut page);
+    page.extend_from_slice(&[0; 16]); // All UIDs.
+    for (uid, name) in [(1u64, "DOGEUSDT"), (2, "NEWUSDT"), (3, "DOGEUSDT")] {
+        page.extend_from_slice(&uid.to_le_bytes());
+        page.push(1); // Revision.
+        OrderDescription::for_test(name, false, false).wire_bytes(&mut page);
+        page.extend_from_slice(&0u16.to_le_bytes());
+    }
+    dispatcher.dispatch_into_active_actions(Command::Order, &page, 1_000, &mut out, &ctx, &mut actions);
+    let held = dispatcher.snapshot();
+    assert!(held.orders().is_empty());
+    assert_eq!(held.orders().parked().len(), 3);
+    assert_eq!(out.iter().filter(|ev| matches!(ev, Event::Order(OrderEvent::ParkedChanged))).count(), 1);
+    client.apply_active_actions(actions.drain(..));
+    assert_eq!(api_methods(&drain_send_items(&client)), [EngineMethod::GetMarketsList.to_byte()]);
+
+    out.clear();
+    dispatcher.dispatch_into_active_actions(Command::Order, &page, 2_000, &mut out, &ctx, &mut actions);
+    assert!(actions.is_empty());
+    assert!(!out.iter().any(|ev| matches!(ev, Event::Order(OrderEvent::ParkedChanged))));
 
     let list = build_markets_list_response(
         &MarketsListResponse {
@@ -1255,19 +1283,26 @@ fn new_market_list_refresh_requests_immediate_prices() {
     let response_payload =
         build_engine_response_payload(0x8888, EngineMethod::GetMarketsList, &list);
 
-    let mut out = Vec::new();
-    let mut actions = Vec::new();
+    // A new transport session on the same core preserves waiting orders.
+    client.server_token += 1;
     let ctx = crate::events::ActiveDispatchContext::from_client(&client);
+    out.clear();
     dispatcher.dispatch_into_active_actions(
         Command::API,
         &response_payload,
-        client.now_ms(),
+        3_000,
         &mut out,
         &ctx,
         &mut actions,
     );
 
     assert!(dispatcher.markets().get("DOGEUSDT").is_some());
+    let current = dispatcher.snapshot();
+    assert_eq!(held.orders().parked().len(), 3);
+    assert!(matches!(current.orders().parked(), [row] if row.uid == 2 && row.market_name == "NEWUSDT"));
+    assert!(current.orders().get(1).is_some() && current.orders().get(3).is_some());
+    assert_eq!(out.iter().filter(|ev| matches!(ev, Event::Order(OrderEvent::Created(_)))).count(), 2);
+    assert_eq!(out.iter().filter(|ev| matches!(ev, Event::Order(OrderEvent::ParkedChanged))).count(), 1);
     assert!(
         !actions.iter().any(|action| matches!(
             action,
@@ -1297,6 +1332,23 @@ fn new_market_list_refresh_requests_immediate_prices() {
         methods.contains(&(EngineMethod::UpdateMarketsList.to_byte())),
         "active action must enqueue emk_UpdateMarketsList"
     );
+
+    // A directory can beat the first order packet after a core restart.
+    client.peer_app_token += 1;
+    client.server_token += 1;
+    let ctx = crate::events::ActiveDispatchContext::from_client(&client);
+    dispatcher.markets.markets_list_refresh_needed = true;
+    let list = build_markets_list_response(
+        &MarketsListResponse { markets: vec![test_market("NEWUSDT")], corr_markets: vec![] }, 2,
+    );
+    let reply = build_engine_response_payload(0x8889, EngineMethod::GetMarketsList, &list);
+    out.clear();
+    dispatcher.dispatch_into_active_actions(Command::API, &reply, 4_000, &mut out, &ctx, &mut actions);
+    assert!(dispatcher.markets().get("NEWUSDT").is_some());
+    assert!(dispatcher.orders().parked().is_empty());
+    assert!(dispatcher.orders().get(2).is_none());
+    assert!(out.iter().any(|ev| matches!(ev, Event::Order(OrderEvent::ParkedChanged))));
+    assert!(!out.iter().any(|ev| matches!(ev, Event::Order(OrderEvent::Created(_)))));
 }
 
 #[test]

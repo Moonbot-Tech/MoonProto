@@ -94,7 +94,7 @@ pub use order_books::{
 pub use orders::ApplyResult;
 pub use orders::{
     MarketPositionProtection, Order, OrderEvent, OrderGuard, OrderTraceChartPoint, OrderTraceLine, Orders,
-    PositionProtectionSide, SellReason,
+    ParkedOrder, PositionProtectionSide, SellReason,
 };
 pub(crate) use orders::{OrderRepair, OrderState};
 pub use orders::{StopLossOutcome, StopLossResult, StopLossTicket};

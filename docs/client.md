@@ -659,16 +659,22 @@ Regular UI code queues an order snapshot refresh and then reads the active order
 model after order events:
 
 ```rust
+use moonproto::state::OrderEvent;
+
 client.orders().request_snapshot()?;
 
 for event in client.drain_events() {
-    if matches!(event, moonproto::Event::Order(moonproto::state::OrderEvent::Snapshot)) {
+    if matches!(event, moonproto::Event::Order(OrderEvent::Snapshot | OrderEvent::ParkedChanged)) {
         if let Some(snapshot) = client.snapshot() {
-            println!("active orders={}", snapshot.orders().len());
+            let orders = snapshot.orders();
+            println!("attached={} waiting for markets={}", orders.len(), orders.parked().len());
         }
     }
 }
 ```
+
+`Snapshot` reports one applied page. See [orders waiting for a market](orders.md#orders-waiting-for-a-market)
+for how to display the separate waiting list.
 
 ## Balance Snapshot Request
 

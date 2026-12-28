@@ -42,13 +42,21 @@ fn main() {
         std::process::exit(3);
     }
 
-    let mut orders: Vec<_> = client
-        .snapshot()
-        .map(|snapshot| snapshot.orders().iter().cloned().collect())
-        .unwrap_or_default();
+    let Some(snapshot) = client.snapshot() else {
+        eprintln!("[orders] snapshot unavailable");
+        std::process::exit(3);
+    };
+    let mut orders: Vec<_> = snapshot.orders().iter().collect();
     orders.sort_by_key(|order| order.uid);
 
-    println!("[orders] count={}", orders.len());
+    let waiting = snapshot.orders().parked();
+    println!("[orders] attached={} waiting={}", orders.len(), waiting.len());
+    for row in waiting {
+        println!(
+            "[waiting for market] uid={} market={} emulator={} finished={}",
+            row.uid, row.market_name, row.emulator_mode, row.is_terminal,
+        );
+    }
     for order in orders.iter().take(20) {
         println!(
             "[order] uid={} market={} status={:?} side={} strat={} vstop={}",
