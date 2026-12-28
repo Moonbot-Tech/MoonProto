@@ -3902,6 +3902,8 @@ fn order_event_kind(ev: &OrderEvent) -> &'static str {
         OrderEvent::TracePoint { .. } => "TracePoint",
         OrderEvent::CorridorChanged(_) => "CorridorChanged",
         OrderEvent::ParkedChanged => "ParkedChanged",
+        OrderEvent::GapsChanged { has_gaps: true } => "GapDetected",
+        OrderEvent::GapsChanged { has_gaps: false } => "GapsCleared",
         OrderEvent::Snapshot => "Snapshot",
         OrderEvent::Ignored { .. } => "Ignored",
     }

@@ -13,11 +13,18 @@ impl Orders {
     pub fn clear(&mut self) {
         self.map.clear();
         self.parked = None;
+        self.has_known_gaps = false;
     }
 
     /// Orders waiting for a local market. These are separate from `iter()`, `get()` and `len()`.
     pub fn parked(&self) -> &[ParkedOrder] {
         self.parked.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// The core has advertised an order or revision still missing locally.
+    /// False means no known gaps. It cannot certify that every page arrived.
+    pub fn has_known_gaps(&self) -> bool {
+        self.has_known_gaps
     }
 
     /// Remove one order from an application-owned read model.

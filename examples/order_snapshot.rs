@@ -51,6 +51,9 @@ fn main() {
 
     let waiting = snapshot.orders().parked();
     println!("[orders] attached={} waiting={}", orders.len(), waiting.len());
+    if snapshot.orders().has_known_gaps() {
+        println!("[orders] Some orders may be missing or out of date.");
+    }
     for row in waiting {
         println!(
             "[waiting for market] uid={} market={} emulator={} finished={}",

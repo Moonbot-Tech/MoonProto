@@ -1968,6 +1968,44 @@ fn dispatcher_corrupted_order_returns_parse_failed() {
 }
 
 #[test]
+fn order_gap_survives_sending_the_repair_and_rebinding_but_not_a_new_core() {
+    use crate::commands::trade::BaseCommandHeader;
+
+    let mut d = EventDispatcher::new();
+    let mut client = crate::client::Client::new(dummy_client_cfg());
+    client.testing_set_domain_ready(true);
+    client.testing_set_peer_app_tokens(1, 1);
+    client.testing_set_server_token(10);
+    let mut page = Vec::new();
+    BaseCommandHeader { cmd_id: 44, ver: 4, uid: 0 }.write(&mut page);
+    page.extend_from_slice(&[0; 16]);
+    page.extend_from_slice(&42u64.to_le_bytes());
+    page.push(3);
+    let mut out = Vec::new();
+    let mut actions = Vec::new();
+    dispatch_active_packet_for_test(&mut d, Command::Order, &page, 100, &mut out, &client, &mut actions);
+    assert!(matches!(actions.as_slice(), [ActiveAction::RequestOrderStatus { order_id: 42, exact_rev: 0 }]));
+    assert!(out.iter().any(|e| matches!(e, Event::Order(OrderEvent::GapsChanged { has_gaps: true }))));
+    let held = d.snapshot();
+    assert!(held.orders().is_empty() && held.orders().has_known_gaps());
+    apply_active_actions_for_test(&client, &mut actions);
+    assert_eq!(drain_client_send_items(&client).len(), 1);
+
+    client.testing_set_server_token(11);
+    let log = 45_000f64.to_le_bytes();
+    out.clear();
+    dispatch_active_packet_for_test(&mut d, Command::LogMsg, &log, 200, &mut out, &client, &mut actions);
+    assert!(d.snapshot().orders().has_known_gaps());
+    assert!(!out.iter().any(|e| matches!(e, Event::Order(OrderEvent::GapsChanged { .. }))));
+
+    client.testing_set_peer_app_tokens(2, 2);
+    out.clear();
+    dispatch_active_packet_for_test(&mut d, Command::LogMsg, &log, 300, &mut out, &client, &mut actions);
+    assert!(out.iter().any(|e| matches!(e, Event::Order(OrderEvent::GapsChanged { has_gaps: false }))));
+    assert!(!d.snapshot().orders().has_known_gaps() && held.orders().has_known_gaps());
+}
+
+#[test]
 fn dispatcher_blocks_orderbook_until_indexes_sync() {
     let mut d = EventDispatcher::new();
     // indexes_synchronized = false by default -- the OrderBook event must be dropped.

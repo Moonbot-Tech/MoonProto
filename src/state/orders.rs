@@ -62,6 +62,10 @@ impl OrderMirror {
         let rev = self.seen_rev[0];
         rev != 0 && self.seen_rev.iter().all(|seen| *seen == rev)
     }
+
+    fn exact_rev(&self) -> u64 {
+        if self.is_exact() { self.seen_rev[0] } else { 0 }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,7 @@ pub struct ParkedOrder {
 pub struct Orders {
     map: im::HashMap<u64, Arc<Order>>,
     parked: Option<Arc<Vec<ParkedOrder>>>,
+    has_known_gaps: bool,
     eps_profile: EpsProfile,
 }
 
@@ -104,6 +109,7 @@ impl Default for Orders {
         Self {
             map: im::HashMap::new(),
             parked: None,
+            has_known_gaps: false,
             eps_profile: EpsProfile::default(),
         }
     }
@@ -114,6 +120,8 @@ impl Default for Orders {
 pub(crate) struct OrderState {
     read: Orders,
     mirrors: HashMap<u64, OrderMirror>,
+    // Highest missing revision per UID. Only the warning bit goes into snapshots.
+    gaps: HashMap<u64, u64>,
     stop_loss_requests: HashMap<u64, stop_loss::PendingStopLoss>,
     pending_removals: Vec<PendingRemoval>,
     tombstones: [u64; ORDER_TOMBSTONE_COUNT],
@@ -145,6 +153,7 @@ impl OrderState {
         Self {
             read: Orders::default(),
             mirrors: HashMap::new(),
+            gaps: HashMap::new(),
             stop_loss_requests: HashMap::new(),
             pending_removals: Vec::new(),
             tombstones: [0; ORDER_TOMBSTONE_COUNT],
@@ -328,7 +337,16 @@ impl OrderState {
         if needs_markets {
             events(OrderEvent::ParkedChanged);
         }
+        self.publish_gap_status(events);
         needs_markets
+    }
+
+    fn publish_gap_status(&mut self, events: &mut impl FnMut(OrderEvent)) {
+        let has_gaps = !self.gaps.is_empty();
+        if self.read.has_known_gaps != has_gaps {
+            self.read.has_known_gaps = has_gaps;
+            events(OrderEvent::GapsChanged { has_gaps });
+        }
     }
 
     pub(crate) fn ensure_world(&mut self, peer_app_token: u64, events: &mut impl FnMut(OrderEvent)) {
@@ -344,6 +362,8 @@ impl OrderState {
         }
         self.read.map.clear();
         self.mirrors.clear();
+        self.gaps.clear();
+        self.publish_gap_status(events);
         self.pending_removals.clear();
         self.next_pending_removal_ms = None;
         self.next_replace_timeout_ms = None;
@@ -428,6 +448,7 @@ impl OrderState {
                 return false;
             }
             let Some(desc) = desc else {
+                record_gap(&mut self.gaps, order_id, revision);
                 push_repair(repairs, order_id, 0);
                 return false;
             };
@@ -467,7 +488,11 @@ impl OrderState {
                 state_hash(replica_rev, &mirror.desc, &mirror.state) == mirror.expected_hash;
             if proof_matches {
                 mirror.seen_rev.fill(replica_rev);
+                if !self.gaps.is_empty() && self.gaps.get(&order_id).is_some_and(|&rev| replica_rev >= rev) {
+                    self.gaps.remove(&order_id);
+                }
             } else {
+                record_gap(&mut self.gaps, order_id, replica_rev);
                 push_repair(repairs, order_id, 0);
             }
             let exact = if proof_matches {
@@ -522,50 +547,51 @@ impl OrderState {
         events: &mut impl FnMut(OrderEvent),
         repairs: &mut Vec<OrderRepair>,
     ) {
+        let missing_from_page = |uid| {
+            uid >= from_uid && (range_end_uid == 0 || uid <= range_end_uid)
+                && catalog.binary_search_by_key(&uid, |record| record.order_id).is_err()
+        };
+        // An unseen UID can leave the live catalog before its image arrives.
+        // Existing mirrors still need proof or Gone.
+        if !self.gaps.is_empty() {
+            self.gaps.retain(|&uid, _| self.mirrors.contains_key(&uid) || !missing_from_page(uid));
+        }
         for item in catalog {
             let Some(mirror) = self.mirrors.get(&item.order_id) else {
                 if !self.is_tombstoned(item.order_id) {
+                    record_gap(&mut self.gaps, item.order_id, item.state_rev);
                     push_repair(repairs, item.order_id, 0);
                 }
                 continue;
             };
-            if mirror.state.is_terminal() && mirror.is_exact() {
+            let exact_rev = mirror.exact_rev();
+            if exact_rev != 0 && mirror.state.is_terminal() {
                 continue;
             }
-            if !mirror.is_exact() {
-                push_repair(repairs, item.order_id, 0);
-            } else if mirror.replica_rev() != item.state_rev {
-                push_repair(repairs, item.order_id, mirror.replica_rev());
-            } else {
-                let (mirrors, read) = (&self.mirrors, &mut self.read);
-                let Some(mirror) = mirrors.get(&item.order_id) else {
-                    continue;
-                };
-                if let Some(entry) = read.map.get_mut(&item.order_id) {
-                    Arc::make_mut(entry).apply_canonical(&mirror.state, ORDER_RECONCILE_MASK);
-                    events(OrderEvent::Updated(Arc::clone(entry)));
+            if exact_rev == 0 || exact_rev != item.state_rev {
+                // A delayed catalog still triggers the usual check, but cannot put us behind.
+                if exact_rev < item.state_rev {
+                    record_gap(&mut self.gaps, item.order_id, item.state_rev);
                 }
+                push_repair(repairs, item.order_id, exact_rev);
+            } else if let Some(entry) = self.read.map.get_mut(&item.order_id) {
+                Arc::make_mut(entry).apply_canonical(&mirror.state, ORDER_RECONCILE_MASK);
+                events(OrderEvent::Updated(Arc::clone(entry)));
             }
         }
 
         for (&uid, mirror) in &self.mirrors {
-            if uid < from_uid || (range_end_uid != 0 && uid > range_end_uid) {
-                continue;
-            }
-            let exact = mirror.is_exact();
-            if mirror.state.is_terminal() && exact {
-                continue;
-            }
-            if catalog
-                .binary_search_by_key(&uid, |record| record.order_id)
-                .is_err()
-            {
-                push_repair(repairs, uid, if exact { mirror.replica_rev() } else { 0 });
+            if missing_from_page(uid) {
+                let exact_rev = mirror.exact_rev();
+                if exact_rev == 0 || !mirror.state.is_terminal() {
+                    push_repair(repairs, uid, exact_rev);
+                }
             }
         }
     }
 
     fn apply_gone(&mut self, order_id: u64, events: &mut impl FnMut(OrderEvent)) {
+        self.gaps.remove(&order_id);
         let Some(mirror) = self.mirrors.get(&order_id) else {
             self.record_tombstone(order_id);
             return;
@@ -583,6 +609,11 @@ impl OrderState {
             self.remove_parked(order_id, events);
         }
     }
+}
+
+fn record_gap(gaps: &mut HashMap<u64, u64>, order_id: u64, revision: u64) {
+    let required = gaps.entry(order_id).or_default();
+    *required = (*required).max(revision);
 }
 
 fn push_repair(repairs: &mut Vec<OrderRepair>, order_id: u64, exact_rev: u64) {

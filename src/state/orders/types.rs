@@ -286,6 +286,8 @@ pub enum OrderEvent {
     CorridorChanged(u64),
     /// The waiting list changed. Read the latest `snapshot.orders().parked()`.
     ParkedChanged,
+    /// The first known gap appeared or the last one cleared. See `Orders::has_known_gaps()`.
+    GapsChanged { has_gaps: bool },
     /// A canonical snapshot/catalog page was applied.
     Snapshot,
     /// Command was ignored by the low-level order state machine.
@@ -301,7 +303,7 @@ impl OrderEvent {
             Self::TracePoint { uid } | Self::CorridorChanged(uid) => Some(*uid),
             #[cfg(any(test, feature = "diagnostics"))]
             Self::Ignored { uid, .. } => Some(*uid),
-            Self::Snapshot | Self::ParkedChanged => None,
+            Self::Snapshot | Self::ParkedChanged | Self::GapsChanged { .. } => None,
         }
     }
 

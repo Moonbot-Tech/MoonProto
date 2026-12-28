@@ -373,7 +373,7 @@ fn sparse_image_zeroes_sections_not_carried_on_wire() {
 #[test]
 fn unknown_patch_requests_full_image_and_does_not_create() {
     let mut orders = OrderState::new();
-    let (_, repairs) = apply(
+    let (events, repairs) = apply(
         &mut orders,
         patch(
             9,
@@ -386,6 +386,8 @@ fn unknown_patch_requests_full_image_and_does_not_create() {
         true,
     );
     assert!(orders.mirrors.is_empty());
+    assert!(orders.snapshot().has_known_gaps());
+    assert!(matches!(events.as_slice(), [OrderEvent::GapsChanged { has_gaps: true }]));
     assert_eq!(
         repairs,
         [OrderRepair {
@@ -393,6 +395,12 @@ fn unknown_patch_requests_full_image_and_does_not_create() {
             exact_rev: 0
         }]
     );
+
+    let recovered = image(9, 2, desc("DOGEUSDT"), state(OrderWorkerStatus::BuySet, 2));
+    let (events, repairs) = apply(&mut orders, recovered, APP_TOKEN, false);
+    assert!(repairs.is_empty());
+    assert_eq!(gap_changes(&events), [false]);
+    assert!(!orders.has_known_gaps() && orders.parked()[0].uid == 9);
 }
 
 #[test]
@@ -426,9 +434,11 @@ fn torn_patch_requests_repair_then_promotes_when_all_sections_arrive() {
         }]
     );
     assert!(!orders.mirrors[&uid].is_exact());
+    let torn = orders.snapshot();
+    assert!(torn.has_known_gaps());
 
     let remaining = ORDER_SECTION_ALL_MASK & !(1 << OSEC_FLAGS);
-    let (_, repairs) = apply(
+    let (events, repairs) = apply(
         &mut orders,
         patch(uid, 2, target_hash, remaining, target),
         APP_TOKEN,
@@ -437,6 +447,8 @@ fn torn_patch_requests_repair_then_promotes_when_all_sections_arrive() {
     assert!(repairs.is_empty());
     assert!(orders.mirrors[&uid].is_exact());
     assert_eq!(orders.get(uid).unwrap().status, OrderWorkerStatus::SellSet);
+    assert!(matches!(events.last(), Some(OrderEvent::GapsChanged { has_gaps: false })));
+    assert!(!orders.has_known_gaps() && torn.has_known_gaps());
 }
 
 #[test]
@@ -651,6 +663,7 @@ fn mirror_parks_until_market_exists_then_attaches_without_network_repair() {
     assert!(repairs.is_empty());
     let held = orders.snapshot();
     assert!(held.is_empty() && held.get(19).is_none());
+    assert!(!held.has_known_gaps());
     assert_eq!(held.parked(), &[ParkedOrder {
         uid: 19, market_name: "NEWCOIN".into(), emulator_mode: true, is_terminal: false,
     }]);
@@ -724,31 +737,9 @@ fn catalog_reconciles_exact_rows_and_repairs_missing_or_different_rows() {
         APP_TOKEN,
         true,
     );
-    let catalog = OrdersCatalog {
-        header: header(44, 0),
-        from_uid: 20,
-        range_end_uid: 22,
-        records: vec![
-            OrderCatalogRecord {
-                order_id: 20,
-                state_rev: 3,
-            },
-            OrderCatalogRecord {
-                order_id: 21,
-                state_rev: 5,
-            },
-            OrderCatalogRecord {
-                order_id: 22,
-                state_rev: 1,
-            },
-        ],
-    };
-    let (_, repairs) = apply(
-        &mut orders,
-        TradeCommand::OrdersCatalog(catalog),
-        APP_TOKEN,
-        true,
-    );
+    let catalog = catalog_page(20, 22, &[(20, 3), (21, 5), (22, 1)]);
+    let (events, repairs) = apply(&mut orders, catalog, APP_TOKEN, true);
+    assert_eq!(gap_changes(&events), [true]);
     assert!(repairs.contains(&OrderRepair {
         order_id: 21,
         exact_rev: 4
@@ -758,6 +749,64 @@ fn catalog_reconciles_exact_rows_and_repairs_missing_or_different_rows() {
         exact_rev: 0
     }));
     assert!(!repairs.iter().any(|repair| repair.order_id == 20));
+
+    let (events, _) = apply(&mut orders, TradeCommand::OrderNotFound(header(46, 22)), APP_TOKEN, true);
+    assert!(gap_changes(&events).is_empty() && orders.has_known_gaps());
+    let row = |rev| image(21, rev, desc("ETHUSDT"), state(OrderWorkerStatus::BuySet, 1));
+    let (events, _) = apply(&mut orders, row(4), APP_TOKEN, true);
+    assert!(gap_changes(&events).is_empty() && orders.has_known_gaps());
+    let (events, _) = apply(&mut orders, row(5), APP_TOKEN, true);
+    assert_eq!(gap_changes(&events), [false]);
+    assert!(!orders.has_known_gaps());
+}
+
+fn gap_changes(events: &[OrderEvent]) -> Vec<bool> {
+    events.iter().filter_map(|event| match event {
+        OrderEvent::GapsChanged { has_gaps } => Some(*has_gaps),
+        _ => None,
+    }).collect()
+}
+
+fn catalog_page(from_uid: u64, range_end_uid: u64, entries: &[(u64, u64)]) -> TradeCommand {
+    TradeCommand::OrdersCatalog(OrdersCatalog {
+        header: header(44, 0),
+        from_uid,
+        range_end_uid,
+        records: entries.iter().map(|&(order_id, state_rev)| OrderCatalogRecord { order_id, state_rev }).collect(),
+    })
+}
+
+#[test]
+fn order_gaps_keep_the_highest_advertised_revision_and_ignore_older_catalogs() {
+    let mut orders = OrderState::new();
+    let row = |rev| image(10, rev, desc("BTCUSDT"), state(OrderWorkerStatus::BuySet, 1));
+    let page = |rev| catalog_page(0, 0, &[(10, rev)]);
+    apply(&mut orders, row(10), APP_TOKEN, true);
+    for (rev, expected) in [(12, vec![true]), (12, vec![]), (11, vec![])] {
+        let (events, _) = apply(&mut orders, page(rev), APP_TOKEN, true);
+        assert_eq!(gap_changes(&events), expected);
+    }
+    apply(&mut orders, row(11), APP_TOKEN, true);
+    apply(&mut orders, catalog_page(0, 0, &[]), APP_TOKEN, true);
+    assert!(orders.has_known_gaps());
+    let (events, _) = apply(&mut orders, row(13), APP_TOKEN, true);
+    assert_eq!(gap_changes(&events), [false]);
+    let (events, repairs) = apply(&mut orders, page(12), APP_TOKEN, true);
+    assert_eq!(repairs, [OrderRepair { order_id: 10, exact_rev: 13 }]);
+    assert!(gap_changes(&events).is_empty() && !orders.has_known_gaps());
+}
+
+#[test]
+fn only_a_covering_page_can_retire_an_unseen_order_gap() {
+    let mut orders = OrderState::new();
+    apply(&mut orders, catalog_page(0, 0, &[(8, 2), (9, 1)]), APP_TOKEN, true);
+    apply(&mut orders, catalog_page(0, 7, &[]), APP_TOKEN, true);
+    apply(&mut orders, catalog_page(9, 0, &[]), APP_TOKEN, true);
+    assert!(orders.has_known_gaps());
+    let (events, _) = apply(&mut orders, catalog_page(8, 8, &[]), APP_TOKEN, true);
+    assert_eq!(gap_changes(&events), [false]);
+    assert!(!orders.has_known_gaps());
+    assert!(!orders.is_tombstoned(8));
 }
 
 #[test]
@@ -789,6 +838,7 @@ fn snapshot_uses_the_same_cold_membership_reconcile_as_catalog() {
     let (events, repairs) = apply(&mut orders, snapshot, APP_TOKEN, true);
 
     assert!(orders.get(32).is_some());
+    assert!(!orders.has_known_gaps(), "probing locally newer orders is not evidence of missing data");
     assert!(repairs.contains(&OrderRepair {
         order_id: 30,
         exact_rev: 3,

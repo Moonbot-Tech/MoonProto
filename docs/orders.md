@@ -38,6 +38,7 @@ for event in client.drain_events() {
                     redraw_waiting_orders(state.orders().parked());
                 }
             }
+            OrderEvent::GapsChanged { has_gaps } => show_missing_order_data(has_gaps),
             _ => {
                 if let Some(order) = order_event.order() {
                     redraw_order(order);
@@ -79,6 +80,28 @@ markets. Once a market arrives, `Created` carries the latest state for that
 UID. It can represent an earlier order, including one that has already finished.
 Reconnecting to the same core preserves the list. A new core process clears it.
 An empty waiting list alone cannot establish that every order has arrived.
+
+## Known gaps in order data
+
+Read `snapshot.orders().has_known_gaps()` on first display. Use
+`OrderEvent::GapsChanged { has_gaps }` to show or clear a warning such as
+“Some orders may be missing or out of date.” The SDK handles recovery automatically.
+
+- The warning turns on when the SDK learns of a missing order, sees a newer
+  revision on the core, or cannot verify the combined order updates.
+- It stays on until the last known gap clears. If the core announced revision
+  12, receiving revision 11 cannot clear the warning. A verified revision 12
+  or newer can, as can an explicit reply that the order is gone.
+- If the SDK never received the order itself, a subsequent snapshot or catalog
+  page covering its UID can retire the warning by omitting it. This never removes
+  an existing order. A core restart clears the previous process's warnings.
+
+A delayed catalog can trigger a check even when the SDK already has a newer
+revision. That check alone does not raise the warning. A complete order whose
+market is still missing is listed separately in [`parked()`](#orders-waiting-for-a-market).
+
+`false` means no known gaps. The SDK cannot detect an order it has never heard
+about. Neither this flag nor `Snapshot` certifies a complete list.
 
 ## Orders History
 
@@ -346,6 +369,7 @@ pub enum OrderEvent {
     TracePoint { uid: u64 },
     CorridorChanged(u64),
     ParkedChanged,
+    GapsChanged { has_gaps: bool },
     Snapshot,
 }
 ```
