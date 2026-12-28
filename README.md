@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://moonbot.pro">
+  <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonproto_logo">
     <img src="assets/moonbot-logo-full.svg" alt="Moonbot" width="199">
   </a>
 </p>
@@ -294,5 +294,5 @@ Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE).
 ---
 
 <p align="center">
-  <strong>Moonbot</strong> · the client SDK behind <a href="https://github.com/Moonbot-Tech/MoonTerminal">MoonTerminal</a> · <a href="https://moonbot.pro">moonbot.pro</a>
+  <strong>Moonbot</strong> · the client SDK behind <a href="https://github.com/Moonbot-Tech/MoonTerminal">MoonTerminal</a> · <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonproto_footer">moonbot.pro</a>
 </p>
