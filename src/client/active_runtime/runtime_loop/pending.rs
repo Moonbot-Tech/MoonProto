@@ -14,6 +14,7 @@ pub(super) struct RuntimePending {
     pub(super) previous_market: Option<crate::commands::engine_api::ServerInfo>,
     pub(super) auto_candles_scope: Option<std::sync::Arc<crate::state::TradeStorageScope>>,
     pub(super) auto_candles_requested: bool,
+    pub(super) candles_retry: Option<CandlesRetry>,
     pub(super) auto_candles: Vec<PendingAutoCandles>,
     pub(super) auto_candles_apply: Vec<PendingAutoCandlesApply>,
     pub(super) market_history: Vec<PendingMarketHistory>,
@@ -63,6 +64,7 @@ pub(super) fn poll_server_info(
                         dispatcher.set_session_identity(client.server_info().clone(), client.auth_info().cloned());
                         client.set_domain_ready(true);
                         client.restore_domain_after_reconnect();
+                        pending.candles_retry = None;
                         // A same-market restart skips Init. SchemaApplied releases the early snapshot request.
                         if dispatcher.has_pending_strategy_snapshot_request() {
                             client.strat_schema_request();
@@ -107,12 +109,17 @@ pub(super) fn poll_server_info(
     false
 }
 
+pub(super) struct CandlesRetry {
+    pub(super) at: Instant,
+    next_interval: Duration,
+}
+
 pub(super) struct PendingAutoCandles {
     pub(super) uid: u64,
     pub(super) deadline: Instant,
     pub(super) progress: crate::client::ChunkProgress,
     pub(super) seen_progress: u64,
-    pub(super) rx: mpsc::Receiver<crate::client::MergedCandles>,
+    pub(super) rx: mpsc::Receiver<Result<crate::client::MergedCandles, String>>,
 }
 
 pub(super) struct PendingMarketHistory {
@@ -209,6 +216,7 @@ pub(super) fn clear_auto_candles_pending(client: &mut Client, pending: &mut Runt
     }
     pending.auto_candles_apply.clear();
     pending.auto_candles_requested = false;
+    pending.candles_retry = None;
 }
 
 pub(super) struct PendingEngineAction {
@@ -236,19 +244,29 @@ pub(super) fn poll_auto_candles(
             now,
             client._start,
         );
-        match pending.auto_candles[i].rx.try_recv() {
+        let result = match item.rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) if item.progress.downloaded() || item.deadline > now => {
+                i += 1;
+                continue;
+            }
+            Err(mpsc::TryRecvError::Empty) => Err("pending full candles request timed out".into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err("pending full candles receiver closed before response".into()),
+        };
+        let item = pending.auto_candles.swap_remove(i);
+        match result {
             Ok(merged) => {
+                pending.candles_retry = None;
                 #[cfg(any(test, feature = "diagnostics"))]
                 let request_uid = merged.uid;
                 #[cfg(any(test, feature = "diagnostics"))]
-                let fallback_uid = pending.auto_candles[i].uid;
+                let fallback_uid = item.uid;
                 let summary = dispatcher.apply_candles_snapshot(
                     &merged.markets,
                     client.now_ms(),
                     #[cfg(any(test, feature = "diagnostics"))]
                     Some(client.metrics.protocol_metrics.as_ref()),
                 );
-                pending.auto_candles.swap_remove(i);
                 if let Some(summary) = summary {
                     if let Some(rx) = dispatcher.market_history_barrier_async() {
                         pending.auto_candles_apply.push(PendingAutoCandlesApply {
@@ -285,29 +303,21 @@ pub(super) fn poll_auto_candles(
                 }
             }
             Err(error) => {
-                if error == mpsc::TryRecvError::Empty && pending.auto_candles[i].progress.downloaded() {
-                    i += 1;
-                    continue;
-                }
-                // A refusal closes the receiver, but must not shorten the existing retry wait.
-                if pending.auto_candles[i].deadline <= now {
-                    let uid = pending.auto_candles.swap_remove(i).uid;
-                    client.pending_api.pending_candles.remove(&uid);
-                    pending.auto_candles_requested = false;
-                    dispatcher.queue_candles_snapshot_event(
-                        crate::state::CandlesSnapshotEvent::Failed {
-                            #[cfg(any(test, feature = "diagnostics"))]
-                            request_uid: Some(uid),
-                            error: match error {
-                                mpsc::TryRecvError::Disconnected => "pending full candles receiver closed before response",
-                                mpsc::TryRecvError::Empty => "pending full candles request timed out",
-                            }.to_string(),
-                        },
-                    );
-                    changed = true;
-                } else {
-                    i += 1;
-                }
+                client.pending_api.pending_candles.remove(&item.uid);
+                // The idle deadline already includes 15s from the latest progress.
+                // Release the collector now and delay only the next request.
+                let interval = pending.candles_retry.as_ref().map_or(CHUNK_IDLE_TIMEOUT, |r| r.next_interval);
+                pending.candles_retry = Some(CandlesRetry {
+                    at: item.deadline + (interval - CHUNK_IDLE_TIMEOUT),
+                    next_interval: (interval * 2).min(Duration::from_secs(120)),
+                });
+                pending.auto_candles_requested = false;
+                dispatcher.queue_candles_snapshot_event(crate::state::CandlesSnapshotEvent::Failed {
+                    #[cfg(any(test, feature = "diagnostics"))]
+                    request_uid: Some(item.uid),
+                    error,
+                });
+                changed = true;
             }
         }
     }

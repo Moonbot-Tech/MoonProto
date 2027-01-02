@@ -30,7 +30,7 @@ pub(crate) struct PartialCandles {
     pub(crate) progress: ChunkProgress,
     /// Completion sender used by the persistent candles parse worker after the
     /// aggregator returns all parts of the zipped stream in index order.
-    pub(crate) sender: mpsc::Sender<MergedCandles>,
+    pub(crate) sender: mpsc::Sender<Result<MergedCandles, String>>,
 }
 
 pub(crate) struct PartialMarketHistory {
@@ -102,7 +102,7 @@ enum ChunkedApiParseJob {
     Candles {
         uid: u64,
         compressed: ChunkedPayload,
-        sender: mpsc::Sender<MergedCandles>,
+        sender: mpsc::Sender<Result<MergedCandles, String>>,
     },
     MarketHistory {
         uid: u64,
@@ -138,7 +138,7 @@ impl ChunkedApiParseQueue {
         }
     }
 
-    pub(crate) fn submit_candles(&self, uid: u64, compressed: ChunkedPayload, sender: mpsc::Sender<MergedCandles>) {
+    pub(crate) fn submit_candles(&self, uid: u64, compressed: ChunkedPayload, sender: mpsc::Sender<Result<MergedCandles, String>>) {
         self.submit(ChunkedApiParseJob::Candles {
             uid,
             compressed,
@@ -208,7 +208,7 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-fn parse_and_send_candles(uid: u64, zipped_data: ChunkedPayload, sender: mpsc::Sender<MergedCandles>) {
+fn parse_and_send_candles(uid: u64, zipped_data: ChunkedPayload, sender: mpsc::Sender<Result<MergedCandles, String>>) {
     let markets = crate::commands::candles::parse_request_candles_reader(zipped_data.reader(), zipped_data.len(), 0.0)
         .unwrap_or_else(|| {
             log::warn!(target: "moonproto::client",
@@ -219,11 +219,11 @@ fn parse_and_send_candles(uid: u64, zipped_data: ChunkedPayload, sender: mpsc::S
             crate::commands::candles::parse_request_candles_partial_reader(zipped_data.reader(), zipped_data.len(), 0.0)
                 .unwrap_or_default()
         });
-    let _ = sender.send(MergedCandles {
+    let _ = sender.send(Ok(MergedCandles {
         #[cfg(any(test, feature = "diagnostics"))]
         uid,
         markets,
-    });
+    }));
 }
 
 #[derive(Debug, Clone, Copy)]

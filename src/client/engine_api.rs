@@ -135,7 +135,7 @@ impl Client {
 
     pub(crate) fn api_request_candles_data_async_registered(
         &mut self,
-    ) -> (u64, mpsc::Receiver<MergedCandles>, ChunkProgress) {
+    ) -> (u64, mpsc::Receiver<Result<MergedCandles, String>>, ChunkProgress) {
         let raw = crate::commands::engine_request::request_candles_data();
         // UID comes from the BaseCommand header at offset 3..11, same as
         // `send_api_request_async`.
@@ -195,7 +195,8 @@ impl Client {
     ) -> Result<MergedCandles, mpsc::RecvTimeoutError> {
         let (uid, rx, _progress) = self.api_request_candles_data_async_registered();
         match self.wait_for_receiver_in_owned_runtime(dispatcher, &rx, timeout) {
-            Ok(merged) => {
+            Ok(Err(_)) => Err(mpsc::RecvTimeoutError::Disconnected),
+            Ok(Ok(merged)) => {
                 if dispatcher
                     .apply_candles_snapshot(
                         &merged.markets,

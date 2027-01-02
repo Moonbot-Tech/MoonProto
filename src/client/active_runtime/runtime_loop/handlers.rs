@@ -514,7 +514,13 @@ pub(super) fn schedule_auto_candles_snapshot(client: &mut Client, pending: &mut 
             return;
         }
     }
-    if pending.auto_candles_requested {
+    request_auto_candles_if_due(client, pending);
+}
+
+pub(super) fn request_auto_candles_if_due(client: &mut Client, pending: &mut RuntimePending) {
+    if pending.auto_candles_requested || !client.domain_ready_for_typed_send()
+        || pending.candles_retry.as_ref().is_some_and(|retry| Instant::now() < retry.at)
+    {
         return;
     }
     let (uid, rx, progress) = client.api_request_candles_data_async_registered();

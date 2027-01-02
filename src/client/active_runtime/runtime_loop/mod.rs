@@ -206,7 +206,7 @@ pub(super) fn runtime_loop(
                     pending.auto_candles.len() + pending.auto_candles_apply.len(),
                 );
             if !pending.auto_candles_requested && pending.auto_candles_scope.is_some() {
-                schedule_auto_candles_snapshot(&mut client, &mut pending);
+                request_auto_candles_if_due(&mut client, &mut pending);
             }
             let market_history_changed =
                 poll_market_history(&mut client, &mut pending, &mut dispatcher);
@@ -2070,35 +2070,61 @@ mod tests {
                 assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
                 assert_eq!(pending.auto_candles[0].deadline, deadline);
             }
+            let deadline = pending.auto_candles[0].deadline;
             response.success = false;
-            response.data.clear();
+            response.error_code = 503;
+            response.error_msg = "MoonProto response queue is full".into();
             assert!(Client::handle_candles_chunk_in_pending(
                 &mut client.pending_api, &response, Vec::new().into(),
             ));
             assert!(!client.pending_api.pending_candles.contains_key(&uid));
-            let deadline = pending.auto_candles[0].deadline;
-            client.take_send_queues_for_test();
-            for _ in 0..4 {
-                assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
-                schedule_auto_candles_snapshot(&mut client, &mut pending);
-                assert!(pending.auto_candles_requested);
-                assert_eq!(pending.auto_candles.len(), 1);
-                assert_eq!(pending.auto_candles[0].uid, uid);
-                assert_eq!(pending.auto_candles[0].deadline, deadline);
-                let (sliced, high, low) = client.take_send_queues_for_test();
-                assert!(sliced.is_empty() && high.is_empty() && low.is_empty());
-            }
-            assert!(dispatcher.take_queued_events().is_empty());
-            pending.auto_candles[0].deadline = Instant::now();
             assert!(poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
             assert!(matches!(dispatcher.take_queued_events().as_slice(), [
-                crate::events::Event::CandlesSnapshot(crate::state::CandlesSnapshotEvent::Failed { request_uid: Some(id), .. })
-            ] if *id == uid));
-            assert!(!poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+                crate::events::Event::CandlesSnapshot(crate::state::CandlesSnapshotEvent::Failed {
+                    request_uid: Some(id), error,
+                })
+            ] if *id == uid && error.contains("503") && error.contains(&response.error_msg)));
+            assert_eq!(pending.candles_retry.as_ref().unwrap().at, deadline);
             schedule_auto_candles_snapshot(&mut client, &mut pending);
+            assert!(pending.auto_candles.is_empty());
+            pending.candles_retry.as_mut().unwrap().at = Instant::now();
+            request_auto_candles_if_due(&mut client, &mut pending);
             assert_eq!(pending.auto_candles.len(), 1);
             assert_ne!(pending.auto_candles[0].uid, uid);
         }
+    }
+
+    #[test]
+    fn auto_candles_backoff_does_not_extend_network_idle_or_leak_to_a_new_scope() {
+        let mut client = ready_client();
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        let mut pending = RuntimePending::default();
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeAllTrades(false), &mut pending);
+        for seconds in [15, 30, 60, 120, 120] {
+            let deadline = Instant::now();
+            let uid = pending.auto_candles[0].uid;
+            pending.auto_candles[0].deadline = deadline;
+            assert!(poll_auto_candles(&mut client, &mut pending, &mut dispatcher));
+            assert!(!client.pending_api.pending_candles.contains_key(&uid));
+            assert_eq!(pending.candles_retry.as_ref().unwrap().at, deadline + Duration::from_secs(seconds - 15));
+            if seconds > 15 {
+                request_auto_candles_if_due(&mut client, &mut pending);
+                assert!(pending.auto_candles.is_empty());
+            }
+            pending.candles_retry.as_mut().unwrap().at = Instant::now();
+            client.testing_set_domain_ready(false);
+            request_auto_candles_if_due(&mut client, &mut pending);
+            assert!(pending.auto_candles.is_empty());
+            client.testing_set_domain_ready(true);
+            request_auto_candles_if_due(&mut client, &mut pending);
+            assert_eq!(pending.auto_candles.len(), 1);
+            assert_ne!(pending.auto_candles[0].uid, uid);
+        }
+        handle_command(&mut client, &mut dispatcher, RuntimeCommand::SubscribeTradesFor {
+            want_mm: false, markets: vec!["BTCUSDT".into()],
+        }, &mut pending);
+        assert!(pending.candles_retry.is_none());
+        assert_eq!(pending.auto_candles.len(), 1);
     }
 
     #[test]

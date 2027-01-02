@@ -1130,7 +1130,7 @@ fn data_read_candles_chunks_complete_receiver_from_background_parse_worker() {
 
     let merged = rx
         .recv_timeout(Duration::from_secs(1))
-        .expect("second chunk should complete candles receiver after background parse");
+        .expect("second chunk should complete candles receiver after background parse").unwrap();
     assert_eq!(merged.uid, uid);
     assert!(merged.markets.is_empty());
     assert!(client.pending_api.pending_candles.is_empty());

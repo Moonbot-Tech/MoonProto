@@ -217,6 +217,21 @@ fn wide_replay_namespace_survives_ordinary_traffic_but_rejects_wrong_path() {
 }
 
 #[test]
+fn full_wide_queue_reports_local_candles_refusal_instead_of_a_network_timeout() {
+    let (_server, mut client) = client_pair();
+    let mut transfers = wide::Transfers::new(client.ack_session32_value);
+    for _ in 0..128 {
+        assert!(transfers.enqueue(wide::Queued { cmd: Command::API.to_byte(), bytes: vec![1], request_uid: 0 }, 0).is_ok());
+    }
+    client.transport.wide = Some(Box::new(transfers));
+    let (uid, rx, _) = client.api_request_candles_data_async_registered();
+    let (mut queued, _, _) = client.take_send_queues_for_test();
+    ProtocolCore { client: &mut client }.enqueue_wide(&mut queued[0], 1);
+    assert!(rx.try_recv().unwrap().unwrap_err().contains("local Wide outgoing queue"));
+    assert!(!client.pending_api.pending_candles.contains_key(&uid));
+}
+
+#[test]
 fn v2_requests_use_wide_even_when_small_and_wait_for_authorization() {
     let (server, mut client) = client_pair();
     client.authorized = false;

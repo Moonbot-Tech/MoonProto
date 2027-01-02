@@ -19,9 +19,17 @@ impl ProtocolCore<'_> {
         if let Err(rejected) = self.client.wide_state().enqueue(wide::Queued { cmd, bytes, request_uid: 0 }, now) {
             // A rejected request will never have a reply. Drop its waiter immediately.
             let raw = if item.data.is_empty() { &rejected.bytes } else { &item.data };
-            if item.cmd == Command::API.to_byte() && engine_request_method(raw) == Some(EngineMethod::Backtest) {
+            if item.cmd == Command::API.to_byte() {
                 if let Some(uid) = engine_request_uid(raw) {
-                    self.client.pending_api.api_pending.remove(uid);
+                    match engine_request_method(raw) {
+                        Some(EngineMethod::Backtest) => self.client.pending_api.api_pending.remove(uid),
+                        Some(EngineMethod::RequestCandlesData) => {
+                            if let Some(pending) = self.client.pending_api.pending_candles.remove(&uid) {
+                                let _ = pending.sender.send(Err("local Wide outgoing queue is full".into()));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             log::warn!(target: "moonproto::client", "Wide outgoing queue is full");

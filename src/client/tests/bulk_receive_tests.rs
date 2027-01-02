@@ -143,7 +143,7 @@ fn encrypted_chunk_permutations_duplicates_and_parallel_uids() {
                         }
                     }
                     for ((uid, receiver, _), expected) in requests.into_iter().zip(&expected) {
-                        let result = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+                        let result = receiver.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
                         assert_eq!(result.uid, uid);
                         assert_eq!(&result.markets, expected);
                         assert!(receiver.try_recv().is_err());
@@ -281,7 +281,7 @@ fn failed_chunked_responses_release_pending_requests() {
     assert!(client.pending_api.pending_market_history.is_empty());
     assert_eq!(candles_progress.generation(), 1);
     assert_eq!(history_progress.generation(), 1);
-    assert!(candles_rx.recv_timeout(Duration::from_secs(1)).is_err());
+    assert!(candles_rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap_err().contains("499"));
     assert!(history_rx
         .recv_timeout(Duration::from_secs(1))
         .unwrap()
@@ -312,7 +312,7 @@ fn chunk_reader_restarts_for_partial_candles_fallback() {
             &mut response.into()
         ));
     }
-    let result = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let result = rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
     assert_eq!(result.markets.len(), 1);
     assert_eq!(result.markets[0].market_name, "BTCUSDT");
     assert_eq!(result.markets[0].candles_5m.len(), 1);

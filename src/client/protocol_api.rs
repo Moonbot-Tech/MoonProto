@@ -269,7 +269,9 @@ impl Client {
                 log::warn!(target: "moonproto::client",
                     "candles request uid={} failed code={} msg={}",
                     resp.request_uid, resp.error_code, resp.error_msg);
-                drop(partial);
+                let _ = partial.sender.send(Err(format!(
+                    "candles request failed with code {}: {}", resp.error_code, resp.error_msg
+                )));
                 return true;
             }
             return false;

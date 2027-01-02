@@ -5,15 +5,19 @@ chunked response object.
 
 When an application subscribes to trades through `InitConfig.subscribe_trades`,
 `streams().subscribe_all_trades`, or `streams().subscribe_trades_for`, the runtime requests the
-initial full 5m candles snapshot for the active storage scope. If the chunked
-request or history-worker barrier times out, Active Lib emits
-`Event::CandlesSnapshot(CandlesSnapshotEvent::Failed { .. })` and retries while
-that trades scope remains active; after a successful snapshot it does not
-request the same scope again. After the chunked response is merged and parsed,
-Active Lib applies it to retained
-per-market history and emits `Event::CandlesSnapshot` only after the history
-worker acknowledges the barrier. Incoming trades then maintain the current 5m
-candle and derived candle/volume state.
+initial full 5m snapshot for the active storage scope, except in Compact mode.
+
+After 15 seconds without new response data the runtime releases the partial
+download. A refusal emits `CandlesSnapshotEvent::Failed` immediately with the
+core's code and message. A local queue rejection is reported separately.
+Retries start 15, 30, 60 and then 120 seconds after the request or its last
+progress. Each client retries independently while connected. Changing the
+scope or authenticating a new core process resets the delay.
+
+After download, the SDK waits for local parsing and history application without
+requesting the archive again. `CandlesSnapshotEvent::Ready` means the history
+worker has applied it. Incoming trades maintain the current candle and derived
+volumes. A successful load completes this scope's automatic request.
 
 ```rust
 use moonproto::TradesStreamMode;

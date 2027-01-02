@@ -29,9 +29,9 @@ trades, liquidations, market-maker rows, LastPrice rows, 5-minute candles,
 mini-candles, and derived analytics for them.
 
 In this mode, the library automatically requests the initial full 5-minute
-candle snapshot for the selected storage scope. If the core refuses it or the
-response channel closes, a retry still waits for the existing 15-second idle
-deadline from the request or the last new part of its response. Wide fragments
+candle snapshot for the selected storage scope. After 15 seconds without
+progress it drops the partial download. [Retry intervals](candles.md) grow
+from 15 to 120 seconds on consecutive failures. Wide fragments
 extend this wait even before the first complete chunk. Duplicate fragments and
 unrelated traffic do not extend it. Once downloaded, local parsing and history
 application finish without restarting the request. Unsubscribing cancels the pending request; changing the scope
