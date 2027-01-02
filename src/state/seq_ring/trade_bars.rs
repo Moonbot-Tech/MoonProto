@@ -205,6 +205,10 @@ impl SeqRingWriter<TradeHistoryRow> {
 }
 
 impl SeqRingReader<TradeHistoryRow> {
+    pub(crate) fn has_trade_bars(&self) -> bool {
+        self.inner.state.read().trade_bars.is_some()
+    }
+
     /// Copy the latest precomputed UTC bar only if it contains `now`.
     /// Returns `None` when the tape has no saved bars or this interval is empty.
     /// No scan or allocation. Read at capture time. Passing an earlier `now`

@@ -10,7 +10,7 @@ use crate::MoonTime;
 #[cfg(test)]
 const SECONDS_PER_DAY: f64 = 86_400.0;
 pub(crate) const DELPHI_MSECS_PER_DAY: f64 = 86_400_000.0;
-const MINI_CANDLE_SPLIT_MS: i64 = 5_000;
+pub(crate) const MINI_CANDLE_SPLIT_MS: i64 = 5_000;
 const ROLLING_VOLUME_BUCKET_SECONDS: i64 = 5;
 pub(crate) const ROLLING_VOLUME_BUCKETS: usize = 5 * 60 / ROLLING_VOLUME_BUCKET_SECONDS as usize;
 const ROLLING_PRICE_SHORT_BUCKET_SECONDS: i64 = 5;

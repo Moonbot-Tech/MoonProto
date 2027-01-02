@@ -13,7 +13,7 @@ use crate::state::history::{
     compact_trades_to_mini_candles, hl_address_color, Candle5mRow, DerivedDeltaSnapshot,
     LastPricePoint, MMOrderCompanionData, MMOrderHistoryRow, MarkPricePoint, MarketDerivedSnapshot,
     MiniCandle, RollingPriceRanges, RollingTradeVolumeSnapshot, RollingTradeVolumes,
-    TradeHistoryRow, TradesPacketTimeShift,
+    TradeHistoryRow, TradesPacketTimeShift, MINI_CANDLE_SPLIT_MS,
 };
 use crate::state::seq_ring::{SeqRingReader, SeqRingWriter};
 #[cfg(any(test, feature = "diagnostics"))]
@@ -428,16 +428,12 @@ impl MarketHistoryStore {
     ) -> crate::state::MarketHistoryApplySummary {
         let trades_trimmed = self.readers.trades_trimmed();
         let prices_trimmed = self.readers.prices_trimmed();
-        let futures = self.merge_futures_archive(&archive.futures_trades);
+        // Pending evictions are part of the same prefix as already published mini-candles.
+        self.compact_evicted_futures(MoonTime::MAX);
+        let (futures, minis) = self.merge_futures_archive(archive);
         if let Some(entries) = &archive.heatmap {
             self.merge_heatmap(entries);
         }
-        let minis = merge_retained_rows(
-            &mut self.mini_candles,
-            self.readers.mini_candles.as_ref(),
-            &archive.mini_candles,
-            cmp_mini_candle,
-        );
         let prices = merge_retained_rows(
             &mut self.last_prices,
             self.readers.last_prices.as_ref(),
@@ -457,7 +453,9 @@ impl MarketHistoryStore {
         let rebuild = !self.live_analytics;
         #[cfg(not(feature = "trade-feed"))]
         let rebuild = true;
-        if rebuild && !trades_trimmed && !self.readers.trades_trimmed() {
+        // A partial backfill can clear the reload flag while the saved bars
+        // still cover more trades than the detailed tape.
+        if rebuild && !trades_trimmed && !self.readers.futures_trades.as_ref().is_some_and(SeqRingReader::has_trade_bars) {
             self.rolling_volumes = RollingTradeVolumes::default();
             for row in &futures {
                 self.rolling_volumes
@@ -472,7 +470,6 @@ impl MarketHistoryStore {
                     .add_price(row.time, row.current);
             }
         }
-        self.evicted_futures_for_compaction.clear();
         self.trade_analytics_dirty = true;
         self.last_price_analytics_dirty = true;
         self.refresh_derived_analytics(now_time);
@@ -488,7 +485,7 @@ impl MarketHistoryStore {
             },
             retained: crate::state::MarketHistoryCounts {
                 futures_trades: futures.len(),
-                mini_candles: minis.len(),
+                mini_candles: minis,
                 last_prices: prices.len(),
                 liquidations: liquidations.len(),
             },
@@ -557,43 +554,74 @@ impl MarketHistoryStore {
         })
     }
 
-    fn merge_futures_archive(&mut self, archive: &[TradeHistoryRow]) -> Vec<TradeHistoryRow> {
-        let (Some(writer), Some(reader)) = (self.futures_trades.as_mut(), self.readers.futures_trades.as_ref()) else {
-            return Vec::new();
-        };
-        let capacity = reader.capacity();
+    fn merge_futures_archive(
+        &mut self, archive: &crate::commands::market_history::MarketHistoryArchive,
+    ) -> (Vec<TradeHistoryRow>, usize) {
         let mut rows = Vec::new();
-        reader.copy_last(capacity, &mut rows);
-        let Some(first) = archive.iter().map(|row| row.time).min() else {
-            writer.acknowledge_archive();
-            return rows;
-        };
-        let last = archive.iter().map(|row| row.time).max().unwrap();
-        let mut cut = last;
-        if let (Some(live_first), Some(live_last)) = (rows.iter().map(|row| row.time).min(), rows.iter().map(|row| row.time).max()) {
-            if live_first <= last && live_last >= last {
-                // Keep a live tail only where it exists; a newly selected pair may have less than 1s.
-                cut = MoonTime::from_unix_millis(
-                    last.unix_millis().saturating_sub(ARCHIVE_LIVE_TAIL_MS)
-                        .max(live_first.unix_millis().saturating_sub(1)),
-                );
+        let capacity = self.readers.futures_trades.as_ref().map_or(0, |reader| {
+            let capacity = reader.capacity();
+            reader.copy_last(capacity, &mut rows);
+            capacity
+        });
+        let live_first = rows.iter().map(|row| row.time).min();
+        let first = archive.futures_trades.iter().map(|row| row.time).min();
+        let cut = first.filter(|_| capacity != 0)
+            .and_then(|time| splice_trades(&mut rows, &archive.futures_trades, time, live_first));
+        let skip = rows.len().saturating_sub(capacity);
+        let start = if cut.is_some() { rows.get(skip).map(|r| r.time) } else { live_first };
+        let (mini_count, end) = self.merge_mini_prefix(&archive.mini_candles, first, live_first, start);
+        if let Some(end) = end {
+            rows.retain(|row| row.time > end);
+        }
+        if let Some(writer) = &mut self.futures_trades {
+            if cut.is_some() || end.is_some() {
+                writer.replace_trades(&rows);
+                rows.drain(..rows.len().saturating_sub(capacity));
+            } else {
+                writer.acknowledge_archive();
             }
         }
-        if cut < first {
-            writer.acknowledge_archive();
-            return rows;
+        if let Some(cut) = cut.filter(|&cut| end.is_none_or(|covered| cut > covered)) {
+            self.futures_archive_end = Some(self.futures_archive_end.map_or(cut, |previous| previous.max(cut)));
         }
-        // The same trades can be aggregated differently in each input. Select whole time regions,
-        // never union (time, price, quantity) keys. Equal-time rows all come from the same input.
-        rows.retain(|row| row.time < first || row.time > cut);
-        rows.extend(archive.iter().copied().filter(|row| row.time <= cut));
-        rows.sort_by_key(|row| row.time);
-        writer.replace_trades(&rows);
-        if rows.len() > capacity {
-            rows.drain(..rows.len() - capacity);
+        (rows, mini_count)
+    }
+
+    // Both sources group evicted trades independently. Keep whole groups to
+    // the left of the retained detail, preferring the archive on equal starts.
+    fn merge_mini_prefix(
+        &mut self, archive: &[MiniCandle], archive_first: Option<MoonTime>,
+        live_first: Option<MoonTime>, start: Option<MoonTime>,
+    ) -> (usize, Option<MoonTime>) {
+        let (Some(writer), Some(reader)) = (&mut self.mini_candles, &self.readers.mini_candles) else {
+            return (0, None);
+        };
+        let mut local = Vec::new();
+        let capacity = reader.capacity();
+        reader.copy_last(capacity, &mut local);
+        let mut live = local.as_slice();
+        let mut incoming = std::borrow::Cow::Borrowed(archive);
+        if !incoming.is_sorted_by_key(|m| m.time) {
+            incoming.to_mut().sort_by_key(|m| m.time);
         }
-        self.futures_archive_end = Some(self.futures_archive_end.map_or(cut, |previous| previous.max(cut)));
-        rows
+        let mut incoming = incoming.as_ref();
+        let mut minis = Vec::with_capacity(live.len() + incoming.len());
+        let mut covered = None;
+        while !live.is_empty() || !incoming.is_empty() {
+            let (source, first_tick) = if live.is_empty() || incoming.first().is_some_and(|m| m.time <= live[0].time) {
+                (&mut incoming, archive_first)
+            } else {
+                (&mut live, live_first)
+            };
+            let group = source[0];
+            if start.is_some_and(|time| group.time >= time) { break; }
+            *source = &source[1..];
+            if covered.is_some_and(|end| group.time <= end) { continue; }
+            minis.push(group);
+            covered = Some(mini_end(group, source.first().map(|m| m.time).or(first_tick)));
+        }
+        writer.replace_batch(&minis);
+        (minis.len().min(capacity), covered.filter(|&end| start.is_some_and(|t| t <= end)))
     }
 
     /// Retained LastPrice row from market-price updates.
@@ -932,14 +960,33 @@ fn cmp_trade_row(left: &TradeHistoryRow, right: &TradeHistoryRow) -> Ordering {
         .then_with(|| left.qty.to_bits().cmp(&right.qty.to_bits()))
 }
 
-fn cmp_mini_candle(left: &MiniCandle, right: &MiniCandle) -> Ordering {
-    left.time
-        .cmp(&right.time)
-        .then_with(|| left.cnt.cmp(&right.cnt))
-        .then_with(|| left.min_price.to_bits().cmp(&right.min_price.to_bits()))
-        .then_with(|| left.max_price.to_bits().cmp(&right.max_price.to_bits()))
-        .then_with(|| left.buy_vol.to_bits().cmp(&right.buy_vol.to_bits()))
-        .then_with(|| left.sell_vol.to_bits().cmp(&right.sell_vol.to_bits()))
+// A mini starts at its first trade. Its source's next group or first raw
+// trade bounds the end even when the five-second group was cut short.
+fn mini_end(group: MiniCandle, next: Option<MoonTime>) -> MoonTime {
+    if group.cnt <= 1 { return group.time; }
+    let mut end = group.time.unix_millis().saturating_add(MINI_CANDLE_SPLIT_MS);
+    if let Some(next) = next {
+        end = end.min(next.unix_millis().saturating_sub(1));
+    }
+    MoonTime::from_unix_millis(end).max(group.time)
+}
+
+fn splice_trades(
+    rows: &mut Vec<TradeHistoryRow>, archive: &[TradeHistoryRow], first: MoonTime, live_first: Option<MoonTime>,
+) -> Option<MoonTime> {
+    let last = archive.iter().map(|row| row.time).max()?;
+    let mut cut = last;
+    if let Some(start) = live_first.filter(|&start| start <= last && rows.iter().any(|row| row.time >= last)) {
+        // Keep a live tail only where it exists; a newly selected pair may have less than 1s.
+        cut = MoonTime::from_unix_millis(last.unix_millis().saturating_sub(ARCHIVE_LIVE_TAIL_MS)
+            .max(start.unix_millis().saturating_sub(1)));
+    }
+    if cut < first { return None; }
+    // Select whole time regions. Equal-time rows all come from the same input.
+    rows.retain(|row| row.time < first || row.time > cut);
+    rows.extend(archive.iter().copied().filter(|row| row.time <= cut));
+    rows.sort_by_key(|row| row.time);
+    Some(cut)
 }
 
 fn cmp_last_price(left: &LastPricePoint, right: &LastPricePoint) -> Ordering {

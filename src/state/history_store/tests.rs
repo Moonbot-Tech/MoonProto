@@ -136,6 +136,100 @@ fn archive_trade_store() -> MarketHistoryStore {
 }
 
 #[test]
+fn archive_splice_restores_short_history_without_counting_mini_trades_twice() {
+    let cfg = MarketHistorySizing::Compact.resolve(None);
+    let rows: Vec<_> = (0..2_002).map(|i| TradeHistoryRow {
+        time: MoonTime::from_unix_millis(1_000 + i * 100), price: 1., qty: 1.,
+    }).collect();
+    let mut store = MarketHistoryStore::new(cfg);
+    for &row in &rows { store.append_futures_trade(row); }
+    let readers = store.readers();
+    let tape = readers.futures_trades.unwrap();
+    let minis = readers.mini_candles.unwrap();
+    for first in [0, 1, 1, 0, 0] {
+        store.set_short(cfg, true);
+        store.set_short(cfg, false);
+        let archive = crate::commands::market_history::MarketHistoryArchive {
+            futures_trades: rows[first..].to_vec(), ..Default::default()
+        };
+        let summary = store.merge_market_history_archive(&archive, rows.last().unwrap().time);
+        let mut groups = Vec::new();
+        let mut ticks = Vec::new();
+        minis.copy_last(minis.capacity(), &mut groups);
+        tape.copy_last(tape.capacity(), &mut ticks);
+        let boundary = groups.last().map_or(MoonTime::MIN, |g| g.time);
+        let volume = groups.iter().map(|g| g.buy_vol + g.sell_vol).sum::<f32>()
+            + ticks.iter().filter(|t| t.time > boundary).map(|t| t.traded_value()).sum::<f32>();
+        assert_eq!(volume, 2_002., "archive starts at index {first}");
+        assert_eq!(store.rolling_volumes_snapshot(rows.last().unwrap().time).five_minutes.total_value(), 2_002.);
+        if first == 0 {
+            assert!(groups.is_empty());
+            assert_eq!(ticks, rows);
+        } else {
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].cnt, 2);
+            assert_eq!(ticks, rows[2..]);
+        }
+        assert_eq!(summary.received.futures_trades, rows.len() - first);
+        assert_eq!(summary.retained.futures_trades, ticks.len());
+        assert_eq!(summary.retained.mini_candles, groups.len());
+    }
+}
+
+#[test]
+fn archive_splice_aligns_differently_grouped_minis_and_pending_evictions() {
+    let cfg = MarketHistoryConfig { futures_trades_capacity: 3, mini_candles_capacity: 8, ..Default::default() };
+    let mut store = MarketHistoryStore::new(cfg);
+    let rows: Vec<_> = (1..=5).map(|i| archive_trade(i * 100, if i == 1 { -1. } else { 1. })).collect();
+    for &row in &rows { store.append_futures_trade(row); }
+    let archive = crate::commands::market_history::MarketHistoryArchive {
+        futures_trades: rows[2..].to_vec(),
+        mini_candles: vec![MiniCandle {
+            time: rows[1].time, cnt: 1, buy_vol: 100., min_price: 100., max_price: 100., ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let readers = store.readers();
+    let mut minis = Vec::new();
+    for _ in 0..2 {
+        store.merge_market_history_archive(&archive, rows.last().unwrap().time);
+        readers.mini_candles.as_ref().unwrap().copy_last(8, &mut minis);
+        assert_eq!(minis.len(), 1);
+        assert_eq!((minis[0].cnt, minis[0].buy_vol, minis[0].sell_vol), (2, 100., 100.));
+        assert_eq!(store.pending_evicted_futures_for_compaction(), 0);
+    }
+}
+
+#[test]
+fn archive_splice_stops_at_the_next_group_and_keeps_the_capacity_boundary() {
+    let cfg = MarketHistorySizing::Compact.resolve(None);
+    let mut store = MarketHistoryStore::new(cfg);
+    let rows: Vec<_> = (1..=2_054).map(|i| archive_trade(i * 100, 1.)).collect();
+    for &row in &rows { store.append_futures_trade(row); }
+    let readers = store.readers();
+    let tape = readers.futures_trades.unwrap();
+    let mut ticks = Vec::new();
+    let mut minis = Vec::new();
+    for (short, from, expected_groups, expected_first) in [
+        (true, 0, 2, 54),    // A backfill in flight at demotion still respects capacity.
+        (false, 50, 1, 51),  // The trade exactly five seconds from the anchor belongs to it.
+        (false, 51, 1, 51),
+        (false, 0, 0, 0),
+    ] {
+        store.set_short(cfg, short);
+        let archive = crate::commands::market_history::MarketHistoryArchive {
+            futures_trades: rows[from..].to_vec(), ..Default::default()
+        };
+        store.merge_market_history_archive(&archive, rows.last().unwrap().time);
+        readers.mini_candles.as_ref().unwrap().copy_last(8, &mut minis);
+        tape.copy_last(tape.capacity(), &mut ticks);
+        assert_eq!(minis.len(), expected_groups);
+        assert_eq!(ticks, rows[expected_first..]);
+        assert_eq!(minis.iter().map(|m| m.cnt as usize).sum::<usize>() + ticks.len(), rows.len());
+    }
+}
+
+#[test]
 fn archive_splice_keeps_one_aggregation_per_time_region_and_rebuilds_volume() {
     let mut store = archive_trade_store();
     let live = [

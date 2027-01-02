@@ -212,6 +212,15 @@ Every group with the same timestamp comes from just one input; distinct or
 identical-looking trades within that input are not deduplicated. Late live
 packets cannot append trades inside the already applied archive interval.
 
+The SDK also joins mini-candles and detailed trades at one boundary. Fully
+restored trades replace their local mini-candles. If the archive starts inside
+a group, the SDK keeps that group whole and omits the overlapping trades.
+A mini-candle stores its first time only. The next group or first detailed
+trade from the same source bounds its coverage, at most five seconds.
+Use the retained mini-candles and trades after `Ready` without adding a
+second copy of the archive. The original received counts and time range
+remain available in the summary.
+
 The archive is generated on demand. The one-second margin covers ordinary
 aggregation/drain timing; it is not a delivery guarantee. A small volume error
 at the join is possible because aggregation boundaries and timestamp precision
