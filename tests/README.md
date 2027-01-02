@@ -19,6 +19,11 @@ The deterministic tests include a lost request followed by delayed matching stop
 updates, supersession, disconnect, and the same byte fixture produced on Windows
 and Linux.
 
+MoonShot requires a running market with AutoDetect enabled. On a passive test
+core, the full emulator profile switches AutoDetect on only if both clients
+confirm emulation, stopped strategies and no checked rows. It restores passive
+mode after the strategy checks, including on assertion failure.
+
 The full `RestartNow` scenario uses the active strategy IDs reported by MoonBot
 7.73 N12 and later. Both clients must see the test strategy start and then
 leave the active set before FireTest deletes it. A checked box alone cannot

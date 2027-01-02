@@ -8959,6 +8959,35 @@ fn run_strategy_order_sync_gate(
     println!("OK: strategy order, edit+order, cold/reconnected clients; test strategies removed");
 }
 
+fn run_strategy_runtime_gates(cfg: &FireConfig, keys: ImportedKeys, a: &mut Session, b: &mut Session) {
+    let initial = wait_ui_runtime_state(cfg, a, b);
+    assert!(initial.is_started, "MoonShot and RestartNow need a running market");
+    if !initial.auto_detect_active {
+        // The core skips MoonShot selection in passive mode. Never activate existing strategies.
+        assert!(cfg.order_mode == FireOrderMode::Emulator && [&*a, &*b].into_iter().all(|s| {
+            let state = s.state_snapshot();
+            state.settings().client_settings.as_ref().is_some_and(|settings| settings.emu_mode)
+                && state.strats().strategies_running() == Some(false)
+                && state.strategy_snapshots().all(|row| !row.checked)
+        }), "enabling AutoDetect requires an idle emulator with no checked strategies");
+    }
+    let set_detect = |a: &mut Session, b: &mut Session, active: bool| {
+        a.client.settings().set_auto_detect_active(active).expect("queue AutoDetect");
+        assert!(pump_pair_until_sessions(a, b, cfg.wait, "AutoDetect on both clients", |a, b|
+            [a, b].into_iter().all(|s| ui_runtime_state(s).is_some_and(|r| r.auto_detect_active == active))),
+            "both clients must confirm AutoDetect={active}");
+        println!("OK: strategy checks AutoDetect={active}");
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !initial.auto_detect_active { set_detect(a, b, true); }
+        run_moonshot_strategy_gate(cfg, a, b);
+        run_manual_strategy_snapshot_check(cfg, keys, true);
+        run_runtime_restart_now_gate(cfg, a, b);
+    }));
+    if !initial.auto_detect_active { set_detect(a, b, false); }
+    if let Err(error) = result { std::panic::resume_unwind(error); }
+}
+
 fn run_moonshot_strategy_gate(cfg: &FireConfig, a: &mut Session, b: &mut Session) {
     let restore_strategies_running = wait_strategy_runtime_state(cfg, a, b);
     let restore_emu_mode = ensure_server_emulator_mode(cfg, a, b);
@@ -9446,7 +9475,7 @@ fn run_runtime_restart_now_gate_body(cfg: &FireConfig, a: &mut Session, b: &mut 
     let original_runtime = wait_ui_runtime_state(cfg, a, b);
     assert!(
         original_runtime.is_started && original_runtime.auto_detect_active,
-        "FireTest RestartNow gate requires an already started/non-passive test server because the protocol has no inverse command to restore MarketActive/PassiveMode; initial runtime_state={original_runtime:?}"
+        "RestartNow requires the prepared active market, got {original_runtime:?}"
     );
     let stop_uid = a.client.strategies().stop().expect("strategy stop must queue");
     assert!(
@@ -11195,9 +11224,7 @@ fn fire_test_active_library_health() {
         run_strategy_order_sync_gate(&cfg, keys, &mut a, &mut b);
 
         run_strategy_folder_sync_gate(&cfg, keys, &mut a, &mut b);
-        run_moonshot_strategy_gate(&cfg, &mut a, &mut b);
-        run_manual_strategy_snapshot_check(&cfg, keys, true);
-        run_runtime_restart_now_gate(&cfg, &mut a, &mut b);
+        run_strategy_runtime_gates(&cfg, keys, &mut a, &mut b);
 
         let a_initial = a.snapshot();
         let original_settings = a_initial
