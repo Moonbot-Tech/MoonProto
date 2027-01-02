@@ -750,6 +750,23 @@ They keep up to 1,000 minute bars and 289 five-minute bars per affected tape
 A full archive can replace overlapping bars. The extra storage goes away when
 the detailed tape covers the saved history or resumes normal full-depth eviction.
 
+### Freeze the current candle for a detection card
+
+Capture the value when creating the card, before queuing background rendering.
+
+```rust
+let candle = tape.cached_current_utc_bar(TradeBarInterval::FiveMinutes, now);
+```
+
+The returned `TradeBar` is an independent copy including both volumes. The read
+uses the latest saved bar in constant time, without allocating or scanning trades.
+`now` checks the UTC interval. Passing an earlier timestamp later cannot undo
+trades already added. No prior candle is substituted for an empty interval.
+
+If there is no saved bar (including normal full tapes and short tapes before
+the first eviction), the result is `None`. Keep the existing background read
+of trades from the start of the interval up to the card's capture time.
+
 ## Compact Capture Stations
 
 Use this profile to save a chart segment around a bot trade: the available

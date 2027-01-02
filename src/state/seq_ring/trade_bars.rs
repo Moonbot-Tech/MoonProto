@@ -90,6 +90,13 @@ pub(super) struct TradeBars {
 }
 
 impl TradeBars {
+    fn bars(&self, interval: TradeBarInterval) -> &VecDeque<TradeBar> {
+        match interval {
+            TradeBarInterval::Minute => &self.minutes,
+            TradeBarInterval::FiveMinutes => &self.five_minutes,
+        }
+    }
+
     fn from_rows<'a>(rows: impl Iterator<Item = &'a TradeHistoryRow>, oldest: MoonTime) -> Box<Self> {
         let mut bars = Box::new(Self { oldest, ..Default::default() });
         for &row in rows {
@@ -198,6 +205,17 @@ impl SeqRingWriter<TradeHistoryRow> {
 }
 
 impl SeqRingReader<TradeHistoryRow> {
+    /// Copy the latest precomputed UTC bar only if it contains `now`.
+    /// Returns `None` when the tape has no saved bars or this interval is empty.
+    /// No scan or allocation. Read at capture time. Passing an earlier `now`
+    /// cannot undo trades already incorporated into the bar.
+    pub fn cached_current_utc_bar(&self, interval: TradeBarInterval, now: MoonTime) -> Option<TradeBar> {
+        let state = self.inner.state.read();
+        let bar = state.trade_bars.as_ref()?.bars(interval).back()?;
+        let age = now.unix_millis().checked_sub(bar.open_time.unix_millis())?;
+        (0..interval.millis()).contains(&age).then_some(*bar)
+    }
+
     /// Copy nonempty UTC bars from the bucket containing `from` through
     /// the forming bar. Returns the start of trade coverage so a recorder
     /// can reject a partial leading interval. Reuse `out` across markets.
@@ -209,10 +227,7 @@ impl SeqRingReader<TradeHistoryRow> {
         let width = interval.millis();
         let start = from.unix_millis().saturating_sub(from.unix_millis().rem_euclid(width));
         if let Some(saved) = &state.trade_bars {
-            let bars = match interval {
-                TradeBarInterval::Minute => &saved.minutes,
-                TradeBarInterval::FiveMinutes => &saved.five_minutes,
-            };
+            let bars = saved.bars(interval);
             let idx = bars.partition_point(|b| b.open_time.unix_millis() < start);
             out.extend(bars.range(idx..).copied());
             return Some(saved.oldest.max(bars.front()?.open_time));

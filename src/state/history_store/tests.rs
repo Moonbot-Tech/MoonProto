@@ -1908,6 +1908,33 @@ fn short_history_keeps_exact_utc_bars_when_a_full_five_minutes_no_longer_fits() 
 }
 
 #[test]
+fn cached_current_bar_freezes_the_whole_move_before_the_card_is_rendered() {
+    use crate::state::TradeBarInterval::{FiveMinutes, Minute};
+    let cfg = MarketHistoryConfig { futures_trades_capacity: 12_000, ..Default::default() };
+    let mut store = MarketHistoryStore::new(cfg);
+    let tape = store.readers().futures_trades.unwrap();
+    let now = MoonTime::from_unix_millis(540_000);
+    // 40 trades/s. Only the last 50 seconds fit in a short tape.
+    for i in 0..9_600 {
+        let price = match i { 0 => 100., 1 => 90., _ => 99. };
+        store.append_futures_trade(TradeHistoryRow { price, ..archive_trade(300_000 + i * 25, -1.) });
+    }
+    assert_eq!(tape.cached_current_utc_bar(FiveMinutes, now), None);
+    store.set_short(cfg, true);
+    let frozen = tape.cached_current_utc_bar(FiveMinutes, now).unwrap();
+    assert_eq!(frozen.open_time.unix_millis(), 300_000);
+    assert_eq!((frozen.open, frozen.high, frozen.low, frozen.close), (100., 100., 90., 99.));
+    assert_eq!((frozen.volume, frozen.quote_volume), (9_600., 950_392.));
+    assert_eq!(tape.cached_current_utc_bar(Minute, now), None);
+    assert_eq!(tape.cached_current_utc_bar(FiveMinutes, MoonTime::ZERO), None);
+    store.append_futures_trade(TradeHistoryRow { time: now, price: 105., qty: 2. });
+    let live = tape.cached_current_utc_bar(FiveMinutes, now).unwrap();
+    assert_eq!((live.high, live.close, live.volume), (105., 105., 9_602.));
+    assert_eq!((frozen.high, frozen.close, frozen.volume), (100., 99., 9_600.));
+    assert_eq!(tape.cached_current_utc_bar(FiveMinutes, MoonTime::from_unix_millis(600_000)), None);
+}
+
+#[test]
 fn short_tape_covers_a_day_of_closed_bars_plus_the_forming_bar() {
     use crate::state::TradeBarInterval::{FiveMinutes, Minute};
     let cfg = MarketHistorySizing::Compact.resolve(None);
@@ -1925,5 +1952,8 @@ fn short_tape_covers_a_day_of_closed_bars_plus_the_forming_bar() {
     assert_eq!(bars.len(), 289);
     assert_eq!(bars[0].volume, 5.);
     assert_eq!(bars[288].volume, 1.);
+    let now = bars[288].open_time;
+    assert_eq!(tape.cached_current_utc_bar(FiveMinutes, now), Some(bars[288]));
+    assert_eq!(tape.cached_current_utc_bar(Minute, now), Some(bars[288]));
     assert!(!store.readers().archive_trimmed());
 }
