@@ -137,6 +137,33 @@ fn export_wire(name: &str, data: &[u8]) {
 }
 
 #[test]
+fn identical_schema_receipts_share_metadata_but_not_client_state() {
+    let (mut a, client_a) = old_client();
+    let (mut b, client_b) = old_client();
+    let id = a.strats().strategy_schema_id().unwrap();
+    assert_eq!(b.strats().strategy_schema_id(), Some(id));
+    assert!(std::ptr::eq(a.strats().strategy_schema().unwrap(), b.strats().strategy_schema().unwrap()));
+    let revision = b.strats().strategy_schema_revision();
+
+    a.stage_local_strategies_owned(
+        vec![row(ID, DATE + 1, 5, "pending")],
+        crate::MoonTime::now(),
+        Instant::now() + Duration::from_secs(60),
+    );
+    dispatch(&mut a, &client_a, &schema_packet(false));
+    assert_eq!(a.strats().strategy_schema_revision(), revision + 1);
+    assert_eq!(a.strats().strategy_schema_id(), Some(id));
+    assert!(a.strats().strategy_edit(ID).is_some());
+    assert!(b.strats().strategy_edit(ID).is_none());
+    assert_eq!(b.strats().strategy_schema_revision(), revision);
+    let snapshot = b.snapshot();
+    dispatch(&mut b, &client_b, &schema_packet(true));
+    assert_ne!(b.strats().strategy_schema_id().unwrap(), id);
+    assert_eq!(snapshot.strats().strategy_schema_id(), Some(id));
+    assert_eq!(a.strats().strategy_schema_id(), Some(id));
+}
+
+#[test]
 fn cached_schema_is_refreshed_on_ready_snapshot_request() {
     let (mut d, client) = old_client();
     let actions = dispatch(&mut d, &client, &build_snapshot_request(90));
@@ -347,6 +374,10 @@ fn malformed_full_does_not_discard_retained_values() {
 fn malformed_schema_keeps_the_previous_schema_and_values() {
     let (mut d, client) = old_client();
     refresh(&mut d, &client, true, 7, DATE + 1);
+    let (mut other, peer) = old_client();
+    dispatch(&mut other, &peer, &schema_packet(true));
+    let id = d.strats().strategy_schema_id().unwrap();
+    assert_eq!(other.strats().strategy_schema_id(), Some(id));
     let revision = d.strats().strategy_schema_revision();
     let mut packet = schema_packet(false);
     packet.truncate(15);
@@ -358,7 +389,13 @@ fn malformed_schema_keeps_the_previous_schema_and_values() {
         .iter()
         .any(|event| matches!(event, Event::Strat(StratEvent::SchemaParseFailed { .. }))));
     assert_eq!(d.strats().strategy_schema_revision(), revision);
+    assert_eq!(d.strats().strategy_schema_id(), Some(id));
+    assert_eq!(d.strats().strategy_schema_failures(), 1);
+    assert_eq!(other.strats().strategy_schema_failures(), 0);
     assert_eq!(effective_leverage(&d, ID), 7);
+    dispatch(&mut d, &client, &schema_packet(true));
+    assert!(d.strats().strategy_schema_last_error().is_none());
+    assert_eq!(d.strats().strategy_schema_id(), Some(id));
 }
 
 #[test]

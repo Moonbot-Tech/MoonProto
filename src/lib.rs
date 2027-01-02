@@ -222,7 +222,7 @@ pub use commands::ui::{
     KernelLicenseStateCommand, LevManage, ProfitStateCommand, ResetProfitKind, RuntimeStateCommand,
     SpotMarketKind, TempBlacklistEntry,
 };
-pub use state::{StrategyEdit, StrategyEditStatus};
+pub use state::{StrategyEdit, StrategyEditStatus, StrategySchemaId};
 pub use state::{OrderLine, OrderLinePoint, OrderLineSegment, OrderLinesEvent, OrderLinesTicket};
 pub use state::{ReportChart, ReportChartSections, ReportChartTicket, ReportChartError,
     ReportChartOrderLines, ReportChartOrder, ReportChartFigure, ReportChartPrice, ReportChartPrices};

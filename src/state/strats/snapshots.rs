@@ -1,14 +1,14 @@
 //! Strategy snapshot apply/cache helpers.
 
 use super::{
-    StrategyEdit, StrategyEditStageOutcome, StrategyEditStatus, StrategySnapshotApplyOutcome,
+    SharedSchema, StrategyEdit, StrategyEditStageOutcome, StrategyEditStatus, StrategySnapshotApplyOutcome,
     StrategySnapshotPayloadCache, StratsState,
     StrategyResolution, StrategyResolutionKind,
 };
 use crate::commands::strat::StratCheckedItem;
 use crate::commands::strategy_serializer::{
     parse_strategy_batch_for_each_with_schema_field_types_skip_old,
-    parse_strategy_batch_with_schema, parse_strategy_batch_with_schema_field_types, FieldValue,
+    parse_strategy_batch_with_schema_field_types, FieldValue,
     StrategyBatch, StrategySnapshot,
 };
 use std::cell::Cell;
@@ -23,7 +23,8 @@ impl StratsState {
     /// Manual core-authoritative replacement; ordinary Full packets still merge.
     pub(crate) fn replace_from_core(&mut self, snap: &crate::commands::strat::StratSnapshot) -> Option<()> {
         // Decode completely before touching retained state or pending edits.
-        let batch = parse_strategy_batch_with_schema_field_types(&snap.data, self.schema_field_types.as_deref())?;
+        let types = self.schema.as_deref().and_then(SharedSchema::field_types);
+        let batch = parse_strategy_batch_with_schema_field_types(&snap.data, types)?;
         self.clear_entries();
         for strategy in batch.strategies {
             self.insert_snapshot_unchecked(strategy);
@@ -454,7 +455,7 @@ impl StratsState {
         if let Some(other_value) = other.fields.get(name) {
             return value == other_value;
         }
-        let Some(field) = self.schema.as_deref().and_then(|schema| schema.field(name)) else {
+        let Some(field) = self.strategy_schema().and_then(|schema| schema.field(name)) else {
             return false;
         };
         if !field.visible_for_strategy_kind(other.kind()) {
@@ -477,12 +478,8 @@ impl StratsState {
         deflate_data: &[u8],
         full: bool,
     ) -> Option<StrategyBatch> {
-        let batch = match self.schema_field_types.as_deref() {
-            Some(field_types) => {
-                parse_strategy_batch_with_schema_field_types(deflate_data, Some(field_types))?
-            }
-            None => parse_strategy_batch_with_schema(deflate_data, None)?,
-        };
+        let types = self.schema.as_deref().and_then(SharedSchema::field_types);
+        let batch = parse_strategy_batch_with_schema_field_types(deflate_data, types)?;
         // Delphi `ApplyStratSnapshot(IsFull=true)` does not clear strategies
         // absent from the incoming payload. They remain local "Own" strategies.
         let count = batch.strategies.len();
@@ -510,7 +507,7 @@ impl StratsState {
         deflate_data: &[u8],
         full: bool,
     ) -> Option<StrategySnapshotApplyOutcome> {
-        let field_types = self.schema_field_types.clone();
+        let schema = self.schema.clone();
         let existing_versions: HashMap<u64, (u64, i32)> = self
             .by_id
             .iter()
@@ -531,7 +528,7 @@ impl StratsState {
         let mut outcome = StrategySnapshotApplyOutcome::default();
         let (count, paths) = parse_strategy_batch_for_each_with_schema_field_types_skip_old(
             deflate_data,
-            field_types.as_deref(),
+            schema.as_deref().and_then(SharedSchema::field_types),
             |strategy_id, strategy_ver, last_date| {
                 order.push(strategy_id);
                 client_max_last_date.set(client_max_last_date.get().max(last_date));
@@ -608,8 +605,7 @@ impl StratsState {
             return Some(cache);
         }
 
-        let schema = Arc::clone(self.schema.as_ref()?);
-        let mut builder = crate::commands::strategy_serializer::StrategyBatchBuilder::new(&schema);
+        let mut builder = crate::commands::strategy_serializer::StrategyBatchBuilder::new(self.strategy_schema()?);
         let client_max_last_date = if let Some(local) = &self.local_snapshots {
             builder.write_strategies(local.iter().map(Arc::as_ref), |id| {
                 if self.strategy_edits.contains_key(&id) { None } else { self.snapshot(id) }

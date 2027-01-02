@@ -4,7 +4,7 @@ use crate::commands::strat::{
 };
 use crate::commands::strategy_schema::{
     StrategyFieldLayout, StrategyFieldType, StrategyFieldUiKind, StrategySchemaField,
-    StrategySchemaKind,
+    StrategySchema, StrategySchemaKind,
 };
 use crate::commands::strategy_serializer::{FieldValue, StrategyFields};
 use std::hint::black_box;
@@ -36,6 +36,62 @@ fn schema_for_strategy_name(kinds: &[u8]) -> StrategySchema {
             dynamic_picklist: None,
         }],
     }
+}
+
+fn state_with_schema(schema: &StrategySchema) -> StratsState {
+    let types = crate::commands::strategy_serializer::build_schema_field_type_map(schema);
+    StratsState { schema: Some(SharedSchema::fixture(schema.clone(), types)), ..StratsState::new() }
+}
+
+#[test]
+fn concurrent_clients_share_each_distinct_schema_until_the_last_snapshot_drops() {
+    use flate2::{write::DeflateEncoder, Compression};
+    use std::{io::Write, sync::Barrier, thread};
+
+    // All variants have the same version, field count and names. Only a default differs.
+    let inputs: Vec<_> = (1..=17i32).map(|value| {
+        let mut raw = vec![1, 1, 1, 1, b'K', 1, 0, 1, b'N', crate::commands::strategy_serializer::TID_INT32, 0x40];
+        raw.extend_from_slice(&value.to_le_bytes());
+        raw.push(1);
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        encoder.finish().unwrap()
+    }).collect();
+    let mut clients = vec![StratsState::new(); 325];
+    let barrier = Barrier::new(8);
+    thread::scope(|scope| {
+        for chunk in clients.chunks_mut(41) {
+            let (inputs, barrier) = (&inputs, &barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                for (i, client) in chunk.iter_mut().enumerate() {
+                    let raw = inputs[i % inputs.len()].clone();
+                    assert!(matches!(client.apply_schema_raw(raw), StratEvent::SchemaApplied { .. }));
+                }
+            });
+        }
+    });
+    let ids: std::collections::HashSet<_> = clients.iter().map(|s| s.strategy_schema_id().unwrap()).collect();
+    assert_eq!(ids.len(), inputs.len());
+    for chunk in clients.chunks(41) {
+        for (i, client) in chunk.iter().enumerate() {
+            let other = &clients[i % inputs.len()];
+            assert!(Arc::ptr_eq(client.schema.as_ref().unwrap(), other.schema.as_ref().unwrap()));
+            let expected = FieldValue::Int32((i % inputs.len()) as i32 + 1);
+            assert_eq!(client.strategy_schema().unwrap().fields[0].default_value.as_ref(), Some(&expected));
+        }
+    }
+    let snapshot = clients[0].clone();
+    let weak = Arc::downgrade(snapshot.schema.as_ref().unwrap());
+    drop(clients);
+    let mut next = StratsState::new();
+    next.apply_schema_raw(inputs[0].clone());
+    assert_eq!(next.strategy_schema_id(), snapshot.strategy_schema_id());
+    next.clear();
+    assert!(next.strategy_schema_id().is_none());
+    assert!(next.strategy_schema().is_none() && next.strategy_schema_raw().is_none());
+    drop(snapshot);
+    assert!(weak.upgrade().is_none());
 }
 
 fn latest_firetest_strategy_raw_dump() -> PathBuf {
@@ -1001,8 +1057,7 @@ fn manual_snapshot_replaces_own_rows_pending_edits_folders_and_outgoing_cache() 
     core.checked = false;
     let mut other = core.clone();
     other.strategy_id = 200;
-    let mut state = StratsState::new();
-    state.schema = Some(Arc::new(schema.clone()));
+    let mut state = state_with_schema(&schema);
     let mut absent = own.clone();
     absent.strategy_id = 300;
     state.replace_with_snapshots(&[own.clone(), absent]);
@@ -1070,8 +1125,7 @@ fn full_order_survives_skipped_rows_old_full_and_preserves_own_strategies() {
     b.strategy_id = 200;
     let mut own = named_snapshot(1, 100, "Own");
     own.strategy_id = 300;
-    let mut state = StratsState::new();
-    state.schema = Some(Arc::new(schema.clone()));
+    let mut state = state_with_schema(&schema);
     state.replace_with_snapshots(&[a.clone(), b.clone(), own]);
     let mut builder = crate::commands::strategy_serializer::StrategyBatchBuilder::new(&schema);
     builder.write_strategy(&b);
@@ -1151,8 +1205,7 @@ fn canonical_order_updates_local_reply_without_losing_pending_parameters() {
 #[test]
 fn local_strategy_edit_keeps_confirmed_state_until_matching_core_echo() {
     let schema = schema_for_strategy_name(&[1]);
-    let mut state = StratsState::new();
-    state.schema = Some(Arc::new(schema.clone()));
+    let mut state = state_with_schema(&schema);
     state.upsert_from_snapshot(&named_snapshot(1, 100, "Confirmed"));
     let deadline = Instant::now() + Duration::from_secs(45);
 
@@ -1247,8 +1300,7 @@ fn matching_revision_with_different_core_fields_is_reported_as_adjusted() {
 #[test]
 fn omitted_schema_default_still_confirms_the_requested_strategy_value() {
     let schema = schema_for_strategy_name(&[1]);
-    let mut state = StratsState::new();
-    state.schema = Some(Arc::new(schema.clone()));
+    let mut state = state_with_schema(&schema);
     state.upsert_from_snapshot(&named_snapshot(1, 100, "Confirmed"));
     let desired = named_snapshot(2, 200, "");
     state.stage_local_snapshot_batch(

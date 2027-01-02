@@ -74,7 +74,13 @@ fn restart_resumes_early_strategy_request_with_the_new_schema() {
     assert!(matches!(outgoing(&client).as_slice(), [StratCommand::SchemaRequest { .. }]));
 
     let schema = comment_strategy_schema_packet(&["Kind1", "MiniSpread"]);
+    // Another client already knows the new schema. Reuse must still release the pending reply.
+    let mut peer = EventDispatcher::new();
+    peer.dispatch_into(Command::Strat, &schema, 0, &mut Vec::new());
+    let shared = peer.strats().strategy_schema_id().unwrap();
     let events = deliver(&client, &mut d, &schema);
+    assert_eq!(d.strats().strategy_schema_id(), Some(shared));
+    assert_ne!(old.strats().strategy_schema_id(), Some(shared));
     assert!(events.iter().any(|e| matches!(e, crate::Event::Strat(StratEvent::SchemaApplied { kind_count: 2, .. }))));
     assert!(d.strats().strategy_schema_revision() > old.strats().strategy_schema_revision());
     let sent = outgoing(&client);

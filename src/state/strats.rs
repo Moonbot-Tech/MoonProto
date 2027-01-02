@@ -2,14 +2,14 @@
 //!
 //! The server sends a schema-driven serialized strategy batch.
 //! `apply_snapshot_decoded()` parses that blob through
-//! `commands::strategy_serializer::parse_strategy_batch_with_schema` and applies
+//! the current schema's field type table and applies
 //! every strategy with the strategy edit-date/version rollback guard. State
 //! keeps both lightweight `StrategyInfo` and full decoded `StrategySnapshot`
 //! values, so Active Lib can answer later core snapshot requests itself and
 //! applications can read the latest strategy list through public API.
 
 use crate::commands::strat::{StratCheckedItem, StratCommand};
-use crate::commands::strategy_schema::StrategySchema;
+use self::schema::SharedSchema;
 use crate::commands::strategy_serializer::{StrategyActiveMode, StrategyKind, StrategySnapshot};
 use std::collections::{hash_map::Entry, HashMap};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ mod types;
 #[cfg(test)]
 mod profile_tests;
 
+pub use self::schema::StrategySchemaId;
 pub use self::types::{StratEvent, StrategyEdit, StrategyEditStatus, StrategyInfo, StrategyResolution, StrategyResolutionKind};
 pub(crate) use self::types::{
     StrategyEditStageOutcome, StrategySnapshotApplyOutcome, StrategySnapshotPayloadCache,
@@ -63,13 +64,8 @@ pub struct StratsState {
     next_strategy_edit_deadline: Option<Instant>,
     /// Server epoch of the latest applied snapshot.
     pub last_server_epoch: u64,
-    /// Latest raw compressed strategy-schema blob.
-    schema_raw: Option<Arc<Vec<u8>>>,
-    /// Latest decoded strategy schema.
-    schema: Option<Arc<StrategySchema>>,
-    /// Strategy-schema field name -> raw TypeID cache for snapshot serialization.
-    /// Stored behind `Arc` so `MoonStateSnapshot` clones remain cheap.
-    schema_field_types: Option<Arc<HashMap<String, u8>>>,
+    /// Only immutable metadata is shared between clients with identical schemas.
+    schema: Option<Arc<SharedSchema>>,
     /// Cached serialized payload for local strategy-list snapshot replies.
     snapshot_payload_cache: Option<Arc<StrategySnapshotPayloadCache>>,
     /// `None` until the server first reports `IsRunningStrat`.
@@ -381,7 +377,6 @@ impl StratsState {
     pub fn clear(&mut self) {
         self.clear_entries();
         self.last_server_epoch = 0;
-        self.schema_raw = None;
         self.schema = None;
         self.schema_revision = 0;
         self.schema_failures = 0;

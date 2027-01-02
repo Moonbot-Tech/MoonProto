@@ -82,17 +82,20 @@ fn hash_snapshot(hash: &mut Sha3_256, snapshot: &StrategySnapshot) {
 fn offline_strategy_profile() {
     let dir = std::env::var("MOONPROTO_STRATEGY_PROFILE_DIR").unwrap();
     let dir = Path::new(&dir);
-    let field_types = Arc::new(std::fs::read_to_string(dir.join("field_types.txt")).unwrap()
+    let field_types = std::fs::read_to_string(dir.join("field_types.txt")).unwrap()
         .lines().map(|line| {
             let (kind, name) = line.trim_start_matches('\u{feff}').split_once(' ').unwrap();
             (name.to_owned(), kind.parse::<u8>().unwrap())
-        }).collect::<HashMap<_, _>>());
+        }).collect::<HashMap<_, _>>();
+    let schema = crate::StrategySchema { format_version: 1, kinds: vec![], fields: vec![] };
+    let shared = SharedSchema::fixture(schema, field_types);
+    let field_types = shared.field_types();
     let data = std::fs::read(dir.join("snapshot.bin")).unwrap();
     let plain = inflate(&data);
     let parse = || {
         let mut strategies = Vec::new();
         let (count, paths) = parse_strategy_batch_plain_for_each_with_schema_field_types(
-            &plain, Some(&field_types), &mut |_, _, _| false,
+            &plain, field_types, &mut |_, _, _| false,
             &mut |s| strategies.push(s),
         ).unwrap();
         assert_eq!(count, strategies.len());
@@ -109,11 +112,7 @@ fn offline_strategy_profile() {
         "fields": fields, "nonempty_strings": strings,
         "decoded_sha3_256": format!("{:x}", proof.finalize()),
     }));
-    let fresh = || {
-        let mut state = StratsState::new();
-        state.schema_field_types = Some(Arc::clone(&field_types));
-        state
-    };
+    let fresh = || StratsState { schema: Some(Arc::clone(&shared)), ..StratsState::new() };
     let apply = |state: &mut StratsState| {
         let outcome = state.apply_snapshot_decoded_with_mode_in_place(&data, true).unwrap();
         state.apply_server_folders(&outcome.paths, 1);

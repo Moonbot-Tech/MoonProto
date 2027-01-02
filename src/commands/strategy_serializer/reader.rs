@@ -214,7 +214,7 @@ fn build_reader_fields_arc(
         .collect()
 }
 
-fn build_schema_field_type_map(schema: &StrategySchema) -> HashMap<String, u8> {
+pub(crate) fn build_schema_field_type_map(schema: &StrategySchema) -> HashMap<String, u8> {
     schema
         .fields
         .iter()

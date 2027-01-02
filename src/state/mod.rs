@@ -123,7 +123,7 @@ pub use seq_ring::{
     SeqRingQtyRow, SeqRingReadMeta, SeqRingReadView, SeqRingReader, SeqRingRow, SeqRingTimedRow, TradeBar, TradeBarInterval,
 };
 pub use settings::{SettingsEvent, SettingsState};
-pub use strats::{StratEvent, StrategyEdit, StrategyEditStatus, StrategyInfo, StrategyResolution, StrategyResolutionKind, StratsState};
+pub use strats::{StratEvent, StrategySchemaId, StrategyEdit, StrategyEditStatus, StrategyInfo, StrategyResolution, StrategyResolutionKind, StratsState};
 pub use trades::TradesEvent;
 pub(crate) use trades::{
     iter_trades_resend_response, TradesPacketEffect, TradesPacketEffects, TradesState,

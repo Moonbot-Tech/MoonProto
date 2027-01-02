@@ -32,8 +32,8 @@ owned strategy state are ready.
 After a core restart on the same market, keep the existing client. If the
 core asks for strategies during reauthorization, the SDK requests the new
 schema once authentication succeeds and answers with the local list after
-applying that schema. Use `strategy_schema_revision()` to invalidate cached
-editor fields and `SnapshotFull` to refresh the confirmed strategy list.
+applying that schema. Use `strategy_schema_revision()` to detect a fresh response
+and `SnapshotFull` to refresh the confirmed strategy list.
 
 Init also requests the live strategy schema and stores the decoded schema in
 `StratsState`. Rust consumers read strategy field metadata from the server
@@ -386,7 +386,36 @@ The schema is built by the server from live strategy metadata and decoded by
 Active Lib during Init. Terminal UI code reads the decoded `StrategySchema`;
 it does not need a hardcoded Rust copy of server strategy fields.
 
-Public read API:
+### Sharing editor metadata across clients
+
+MoonProto shares the original bytes, decoded schema and field types when the
+received schema payloads match byte for byte. Concurrent clients decode each
+shared schema once. A different compression of the same fields may get a
+different identity. No changes to subscriptions or core settings are needed.
+
+Use `snapshot.strats().strategy_schema_id()` as a key for a shared editor model
+and schema defaults. It returns `None` until the first successful response.
+Read the key and the schema from the same snapshot.
+
+```rust
+let state = snapshot.strats();
+if let (Some(id), Some(schema)) = (state.strategy_schema_id(), state.strategy_schema()) {
+    let model = models.entry(id).or_insert_with(|| build_editor_model(schema));
+    // Use the immutable model with this client's strategy values.
+}
+```
+
+`moonproto::StrategySchemaId` supports equality and hashing within this process.
+Release unused models. The SDK holds only weak references outside clients and
+their snapshots. Once the last owner disappears, loading the same bytes again
+can produce a new ID. Never persist IDs or compare them between processes.
+
+The revision and `SchemaApplied` event still advance on every successful receipt,
+including a repeat after reconnect. A malformed response leaves the previous
+schema and ID in place and reports the error only to the receiving client.
+Keep actual strategy values, edits and dynamic picklist contents per client.
+
+### Reading the schema
 
 ```rust
 let Some(state) = client.snapshot() else { return; };

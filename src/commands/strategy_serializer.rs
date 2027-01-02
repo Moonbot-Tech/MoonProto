@@ -93,11 +93,12 @@ pub use self::editor::{MoonShotStrategy, StrategyEditError, StrategyEditor};
 #[doc(hidden)]
 #[cfg(any(test, feature = "diagnostics"))]
 pub use self::reader::parse_strategy_batch;
+#[cfg(test)]
 pub(crate) use self::reader::parse_strategy_batch_with_schema;
 #[cfg(test)]
 pub(crate) use self::reader::try_read_field_value;
 pub(crate) use self::reader::{
-    parse_strategy_batch_for_each_with_schema_field_types_skip_old,
+    build_schema_field_type_map, parse_strategy_batch_for_each_with_schema_field_types_skip_old,
     parse_strategy_batch_with_schema_field_types,
 };
 #[cfg(test)]
