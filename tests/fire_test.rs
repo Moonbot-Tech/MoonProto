@@ -57,7 +57,8 @@
 //! fixtures, preserving existing non-test orders. Exchange-wide cancellation is
 //! not sent in emulator mode: that command has no emulator-scoped equivalent.
 //! Binance balance updates are intentionally not tied to that exact order:
-//! FireTest only requires the full run to receive and apply live balance events.
+//! FireTest checks a full balance snapshot under loss and fresh confirmation
+//! after reconnect, without requesting another refresh during recovery.
 //! Strategy snapshots are also dumped as raw `TStratSnapshot.Data` files under
 //! `target/firetest_strategy_raw/` by default, so Delphi/Rust serializer and CPU
 //! checks can run against the exact same live payload bytes.
@@ -6474,6 +6475,12 @@ fn request_settings_until(session: &mut Session, timeout: Duration) -> ClientSet
     }
 }
 
+fn balance_confirmed_since(session: &Session, since: Instant) -> bool {
+    let snapshot = session.state_snapshot();
+    let balances = snapshot.balances();
+    !balances.repair_pending && balances.last_confirmed_at.is_some_and(|at| at >= since)
+}
+
 fn request_balance_until(session: &mut Session, timeout: Duration) {
     let start = Instant::now();
     let before = session.snapshot();
@@ -6491,9 +6498,7 @@ fn request_balance_until(session: &mut Session, timeout: Duration) {
         }
         session.pump(PUMP_SLICE);
         let st = session.snapshot();
-        if st.balance_events > before.balance_events
-            || st.balance_snapshot_events > before.balance_snapshot_events
-        {
+        if st.balance_snapshot_events > before.balance_snapshot_events && balance_confirmed_since(session, start) {
             println!(
                 "OK: high-loss balance stream refresh events={} snapshots={} attempts={} after {:.2}s",
                 st.balance_events - before.balance_events,
@@ -6505,7 +6510,7 @@ fn request_balance_until(session: &mut Session, timeout: Duration) {
         }
         assert!(
             start.elapsed() < timeout,
-            "high-loss balance refresh produced no Balance event after {attempts} non-blocking attempts within {timeout:?}"
+            "high-loss balance refresh produced no confirmed full snapshot after {attempts} non-blocking attempts within {timeout:?}"
         );
     }
 }
@@ -11287,6 +11292,9 @@ fn fire_test_active_library_health() {
             &field, [&original_field_value, &mutated_field_value],
         );
 
+        assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.wait, "confirmed balances before reconnect",
+            |a, b| balance_confirmed_since(a, start) && balance_confirmed_since(b, start)),
+            "both clients must have confirmed balances before the outage");
         let before_blackhole = a.snapshot();
         a.client
             .debug_set_outgoing_blackhole(true)
@@ -11300,6 +11308,7 @@ fn fire_test_active_library_health() {
             |a, _| a.reconnecting > before_blackhole.reconnecting,
         );
         let disconnected_after = disconnect_start.elapsed();
+        let resume = Instant::now();
         a.client
             .debug_set_outgoing_blackhole(false)
             .expect("disable outgoing blackhole");
@@ -11308,6 +11317,11 @@ fn fire_test_active_library_health() {
             "client A did not enter reconnecting state within {:?} while outgoing blackhole was enabled",
             cfg.disconnect_timeout
         );
+        // Session retains the last snapshot pumped while the blackhole was still enabled.
+        let offline = a.state_snapshot();
+        assert!(offline.balances().last_confirmed_at.is_none() && !offline.balances().repair_pending,
+            "A kept a balance confirmation or pending repair across the outage");
+        assert!(b.state_snapshot().balances().last_confirmed_at.is_some(), "A's outage invalidated B's balance");
         println!(
             "OK: server/client detected silence after {:.2}s",
             disconnected_after.as_secs_f64()
@@ -11349,6 +11363,10 @@ fn fire_test_active_library_health() {
             "client A did not receive trades and orderbook after reconnect within {:?}",
             cfg.wait
         );
+
+        assert!(pump_pair_until_sessions(&mut a, &mut b, cfg.reconnect_timeout, "fresh balance confirmation after reconnect",
+            |a, b| balance_confirmed_since(a, resume) && balance_confirmed_since(b, disconnect_start)),
+            "A must regain confirmation after reconnect and B must keep receiving checks without manual refresh");
 
         pump_pair_for(&mut a, &mut b, Duration::from_millis(200));
         a.assert_coin_card_candles_healthy(&cfg.market, FIRETEST_COIN_CARD_KIND);
