@@ -220,13 +220,9 @@ pub struct RefreshConfig {
     pub update_markets_every: Option<Duration>,
     /// Periodically send `emk_CheckBinanceTags`.
     ///
-    /// Default: `Some(60s)`. The hourly four-request burst with 200 ms spacing
-    /// is handled automatically.
+    /// First refresh after Init, then every 60 seconds by default.
     pub check_tags_every: Option<Duration>,
 }
-
-pub(crate) const CHECK_TAGS_BURST_COUNT: u8 = 4;
-pub(crate) const CHECK_TAGS_BURST_SPACING_MS: i64 = 200;
 
 impl Default for RefreshConfig {
     fn default() -> Self {

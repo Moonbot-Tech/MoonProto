@@ -132,15 +132,6 @@ impl ProtocolCore<'_> {
     /// Fire-and-forget: we use `send_api_request` without registering in the pending registry —
     /// the EventDispatcher automatically applies the response to MarketsState when it arrives.
     pub(crate) fn tick_periodic_refresh(&mut self, cur_tm: i64) {
-        let hour_slot = if self.client.cfg.refresh.check_tags_every.is_some() {
-            current_utc_hour_slot()
-        } else {
-            self.client.refresh_clocks.check_tags_hour_slot
-        };
-        self.tick_periodic_refresh_at(cur_tm, hour_slot);
-    }
-
-    pub(crate) fn tick_periodic_refresh_at(&mut self, cur_tm: i64, hour_slot: i64) {
         let market_indexes_stale = self.client.subscriptions.domain_ready
             && self.client.domain_restore_needs_indexes()
             && self.client.peer_app_token != 0
@@ -160,30 +151,9 @@ impl ProtocolCore<'_> {
         }
 
         if let Some(interval) = self.client.cfg.refresh.check_tags_every {
-            if self.client.refresh_clocks.check_tags_hour_slot == i64::MIN {
-                self.client.refresh_clocks.check_tags_hour_slot = hour_slot;
-            } else if hour_slot != self.client.refresh_clocks.check_tags_hour_slot {
-                self.client.refresh_clocks.check_tags_hour_slot = hour_slot;
-                self.client.refresh_clocks.check_tags_burst_sent = 0;
-                self.client.refresh_clocks.last_check_tags_burst_ms = i64::MIN / 2;
-            }
-
-            let interval_ms = interval.as_millis() as i64;
-            let burst_due = self.client.refresh_clocks.check_tags_burst_sent
-                < CHECK_TAGS_BURST_COUNT
-                && (cur_tm - self.client.refresh_clocks.last_check_tags_burst_ms)
-                    >= CHECK_TAGS_BURST_SPACING_MS;
-            let interval_due =
-                (cur_tm - self.client.refresh_clocks.last_check_tags_ms) >= interval_ms;
-
-            if burst_due || interval_due {
-                self.client
-                    .send_api_request(&crate::commands::engine_request::check_binance_tags());
+            if cur_tm - self.client.refresh_clocks.last_check_tags_ms >= interval.as_millis() as i64 {
+                self.client.send_api_request(&crate::commands::engine_request::check_binance_tags());
                 self.client.refresh_clocks.last_check_tags_ms = cur_tm;
-                if self.client.refresh_clocks.check_tags_burst_sent < CHECK_TAGS_BURST_COUNT {
-                    self.client.refresh_clocks.check_tags_burst_sent += 1;
-                    self.client.refresh_clocks.last_check_tags_burst_ms = cur_tm;
-                }
             }
         }
     }

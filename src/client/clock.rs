@@ -20,15 +20,6 @@ pub(crate) fn set_ntp_offset(offset_seconds: f64) {
     NTP_OFFSET_DAYS.store(bits, Ordering::Relaxed);
 }
 
-pub(crate) fn current_utc_hour_slot() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .checked_div(3600)
-        .unwrap_or(0) as i64
-}
-
 fn get_ntp_offset_days() -> f64 {
     f64::from_bits(NTP_OFFSET_DAYS.load(Ordering::Relaxed))
 }

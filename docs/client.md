@@ -763,8 +763,8 @@ RefreshConfig {
 ```
 
 Set either field to `None` if the application wants to own that refresh manually.
-When `check_tags_every` is enabled, the hourly four-request `CheckBinanceTags`
-burst uses 200 ms spacing.
+Tag refresh runs once after Init and then at the configured interval.
+An hour boundary does not trigger extra requests or reset the schedule.
 
 ## Observability
 

@@ -178,30 +178,22 @@ fn tick_check_tags_independent_from_update_markets() {
 }
 
 #[test]
-fn first_check_tags_tick_initializes_hour_without_burst() {
+fn check_tags_uses_only_elapsed_time_across_hour_boundaries() {
     let mut client = Client::new(dummy_cfg(RefreshConfig {
         update_markets_every: None,
         check_tags_every: Some(Duration::from_secs(60)),
     }));
     client.set_domain_ready(true);
-    assert_eq!(client.refresh_clocks.check_tags_hour_slot, i64::MIN);
-
-    writer(&mut client).tick_periodic_refresh_at(0, 42);
-    assert_eq!(client.refresh_clocks.check_tags_hour_slot, 42);
-    assert_eq!(
-        client.refresh_clocks.check_tags_burst_sent,
-        CHECK_TAGS_BURST_COUNT
-    );
-    assert_eq!(
-        drain_api_methods(&client),
-        vec![EngineMethod::CheckBinanceTags.to_byte()],
-    );
-
-    writer(&mut client).tick_periodic_refresh_at(200, 42);
-    assert!(
-        drain_api_methods(&client).is_empty(),
-        "initial tick is not a burst"
-    );
+    let first = 3_599_900;
+    for elapsed in [0, 100, 300, 500, 700, 59_999, 60_000, 60_200, 3_600_000, 3_600_100] {
+        writer(&mut client).tick_periodic_refresh(first + elapsed);
+        let sent = drain_api_methods(&client);
+        if matches!(elapsed, 0 | 60_000 | 3_600_000) {
+            assert_eq!(sent, [EngineMethod::CheckBinanceTags.to_byte()]);
+        } else {
+            assert!(sent.is_empty(), "extra tag refresh at {elapsed} ms");
+        }
+    }
 }
 
 #[test]
@@ -238,7 +230,7 @@ fn tick_stale_peer_app_token_sends_indexes_before_update_markets() {
     client.refresh_clocks.last_update_markets_ms = 0;
     client.refresh_clocks.last_check_tags_ms = 0;
 
-    writer(&mut client).tick_periodic_refresh_at(150, 42);
+    writer(&mut client).tick_periodic_refresh(150);
 
     let methods = drain_api_methods(&client);
     assert!(
@@ -256,53 +248,5 @@ fn tick_stale_peer_app_token_sends_indexes_before_update_markets() {
     assert_eq!(
         client.refresh_clocks.last_update_markets_ms, 0,
         "skipped price refresh must not consume its periodic interval"
-    );
-}
-
-#[test]
-fn check_tags_hourly_burst_sends_four_requests_with_spacing() {
-    let mut client = Client::new(dummy_cfg(RefreshConfig {
-        update_markets_every: None,
-        check_tags_every: Some(Duration::from_secs(60)),
-    }));
-    client.set_domain_ready(true);
-    client.refresh_clocks.check_tags_hour_slot = 10;
-    client.refresh_clocks.last_check_tags_ms = 1_000;
-    client.refresh_clocks.check_tags_burst_sent = CHECK_TAGS_BURST_COUNT;
-    drain_api_methods(&client);
-
-    writer(&mut client).tick_periodic_refresh_at(10_000, 11);
-    assert_eq!(
-        drain_api_methods(&client),
-        vec![EngineMethod::CheckBinanceTags.to_byte()],
-    );
-    assert_eq!(client.refresh_clocks.check_tags_burst_sent, 1);
-
-    writer(&mut client).tick_periodic_refresh_at(10_100, 11);
-    assert!(
-        drain_api_methods(&client).is_empty(),
-        "200ms spacing not reached"
-    );
-
-    writer(&mut client).tick_periodic_refresh_at(10_200, 11);
-    writer(&mut client).tick_periodic_refresh_at(10_400, 11);
-    writer(&mut client).tick_periodic_refresh_at(10_600, 11);
-    assert_eq!(
-        drain_api_methods(&client),
-        vec![
-            EngineMethod::CheckBinanceTags.to_byte(),
-            EngineMethod::CheckBinanceTags.to_byte(),
-            EngineMethod::CheckBinanceTags.to_byte(),
-        ],
-    );
-    assert_eq!(
-        client.refresh_clocks.check_tags_burst_sent,
-        CHECK_TAGS_BURST_COUNT
-    );
-
-    writer(&mut client).tick_periodic_refresh_at(10_800, 11);
-    assert!(
-        drain_api_methods(&client).is_empty(),
-        "no fifth burst request"
     );
 }

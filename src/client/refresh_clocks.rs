@@ -7,20 +7,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use super::candles::ChunkedApiParseQueue;
-use super::config::CHECK_TAGS_BURST_COUNT;
 use super::{PartialCandles, PartialMarketHistory};
 
-/// Periodic refresh clocks carved out of [`super::Client`].
-///
-/// Groups the F6/F7 periodic-refresh timers driven from the main loop
-/// (`last_update_markets_ms`, `last_check_tags_ms`, `check_tags_hour_slot`,
-/// `check_tags_burst_sent`, `last_check_tags_burst_ms`) and the Delphi
-/// `ServerUpdateSent` marker (`server_update_sent`), which the UI/restart path
-/// sets and BaseCheck init consumes. Field names, types, and meaning are
-/// unchanged from when they lived directly on `Client`.
-///
-/// `server_update_sent` is an `Arc<AtomicBool>` cloned into `ClientSender` via
-/// `Arc::clone`; the timers are owned outright.
+/// Per-client monotonic refresh clocks and the update marker consumed by BaseCheck.
 pub(crate) struct RefreshClocks {
     /// F6/F7: timestamps of the last periodic refresh commands. `i64::MIN/2` =
     /// "never" -> the first tick fires immediately after Connected (if the matching
@@ -28,12 +17,6 @@ pub(crate) struct RefreshClocks {
     /// `update_markets_every` / `check_tags_every`.
     pub(crate) last_update_markets_ms: i64,
     pub(crate) last_check_tags_ms: i64,
-    /// Delphi `BHeavyApiWorker` issues up to 4 quick `CheckBinanceTags` after
-    /// the hour changes. These fields hold the current wall-clock hour slot and burst progress.
-    pub(crate) check_tags_hour_slot: i64,
-    pub(crate) check_tags_burst_sent: u8,
-    pub(crate) last_check_tags_burst_ms: i64,
-
     /// Delphi `cfg.MoonProtoConfig.ServerUpdateSent`: set by UI commands that
     /// can make the server restart/change routing; consumed by BaseCheck init.
     pub(crate) server_update_sent: Arc<AtomicBool>,
@@ -44,9 +27,6 @@ impl RefreshClocks {
         Self {
             last_update_markets_ms: i64::MIN / 2,
             last_check_tags_ms: i64::MIN / 2,
-            check_tags_hour_slot: i64::MIN,
-            check_tags_burst_sent: CHECK_TAGS_BURST_COUNT,
-            last_check_tags_burst_ms: i64::MIN / 2,
             server_update_sent,
         }
     }

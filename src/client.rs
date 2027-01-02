@@ -121,10 +121,9 @@ pub(crate) use candles::{
     ChunkProgress, EngineResponseMeta, MergedMarketHistory, PartialCandles, PartialMarketHistory,
 };
 pub(crate) use clock::{
-    current_utc_hour_slot, delphi_now, delphi_now_raw, get_server_time_delta_global,
+    delphi_now, delphi_now_raw, get_server_time_delta_global,
     set_server_time_delta_global,
 };
-use config::{CHECK_TAGS_BURST_COUNT, CHECK_TAGS_BURST_SPACING_MS};
 use constants::*;
 use diagnostics::{
     diagnostic_duplicate_sliced_acks, fnv1a64, trace_elapsed_ms, trace_head, trace_io_enabled,
