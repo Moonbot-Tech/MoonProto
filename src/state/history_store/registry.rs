@@ -8,6 +8,7 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct MarketHistoryRegistry {
     default_config: MarketHistoryConfig,
+    full_markets: FullMarkets,
     eps_profile: crate::state::eps::EpsProfile,
     deltas_by_trades: bool,
     stores: HashMap<SharedMarketName, MarketHistoryStore>,
@@ -17,6 +18,7 @@ impl MarketHistoryRegistry {
     pub(crate) fn new(default_config: MarketHistoryConfig) -> Self {
         Self {
             default_config,
+            full_markets: None,
             eps_profile: crate::state::eps::EpsProfile::default(),
             deltas_by_trades: false,
             stores: HashMap::new(),
@@ -67,6 +69,27 @@ impl MarketHistoryRegistry {
         self.stores.get_mut(market_name)
     }
 
+    pub(crate) fn set_full_markets(&mut self, names: FullMarkets) {
+        match (&self.full_markets, &names) {
+            (None, None) => return,
+            (Some(old), Some(new)) => {
+                for name in old.symmetric_difference(new) {
+                    if let Some(store) = self.stores.get_mut(name.as_str()) {
+                        store.set_short(self.default_config, !new.contains(name));
+                    }
+                }
+            }
+            (Some(set), None) | (None, Some(set)) => {
+                for (name, store) in &mut self.stores {
+                    if !set.contains(name.as_ref()) {
+                        store.set_short(self.default_config, names.is_some());
+                    }
+                }
+            }
+        }
+        self.full_markets = names;
+    }
+
     pub(crate) fn configure_markets<S>(
         &mut self,
         market_names: &[S],
@@ -97,8 +120,12 @@ impl MarketHistoryRegistry {
             let chart = true;
             #[cfg(feature = "trade-feed")]
             let live = matches!(scope, TradeStorageScope::Feed(feed) if feed.analytics(&name));
+            let short = self.full_markets.as_ref().is_some_and(|set| !set.contains(name.as_ref()));
             let _store = self.stores.entry(name).or_insert_with(|| {
                 let mut store = MarketHistoryStore::new_with_eps_profile(self.default_config, self.eps_profile, chart);
+                if short {
+                    store.set_short(self.default_config, true);
+                }
                 store.set_deltas_by_trades(self.deltas_by_trades);
                 store
             });
@@ -106,6 +133,9 @@ impl MarketHistoryRegistry {
             {
                 if _store.chart != chart {
                     _store.configure_chart(self.default_config, chart);
+                    if short {
+                        _store.set_short(self.default_config, true);
+                    }
                 }
                 _store.live_analytics = live;
             }

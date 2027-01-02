@@ -659,9 +659,9 @@ different policy. Use `subscribe_trades_for(...)` when the application only
 needs retained chart history for selected markets.
 While the worker is idle, it gradually touches the materialized retained-ring
 pages using the operating system's detected page size. The walk runs on the
-single writer and takes no ring lock. Each stable backing address is captured
-once when its ring materializes; the periodic walk adds no work to packet
-dispatch. Rings that have never received data stay unallocated and are skipped.
+single writer without taking the ring data lock. Resizing publishes a new
+backing address under a separate guard used only for allocation and page
+walks. Packet dispatch does no page maintenance. Rings that have never received data stay unallocated and are skipped.
 Removing the trades subscription removes the owned history worker and therefore
 stops the warmup automatically.
 After the runtime has stopped, MoonProto releases its current snapshot and
@@ -686,6 +686,69 @@ retained scopes and the worker is kept overloaded for longer than the incoming
 stream can be processed, memory can grow. Keep event callbacks light, use sane
 history capacities/scopes, and use FireTest/diagnostics CPU summaries to catch
 worker overload during integration.
+
+## Full charts for selected markets
+
+A terminal with a shared data provider can change local depth while connected.
+Send one complete selection per provider whenever demand changes.
+
+```rust
+// Keep the union of open charts, replay jobs and other full-history users.
+client.history().set_full_markets(Some(vec!["BTCUSDT".into(), "ETHUSDT".into()]))?;
+// Short tails for every retained market.
+client.history().set_full_markets(Some(vec![]))?;
+// Back to the configured depth everywhere (the default).
+client.history().set_full_markets(None)?;
+```
+
+Use exact market names. The setting survives history worker recreation and
+applies to newly listed markets. It never subscribes to a market or creates
+a chart for an analytics-only feed. Each background tape retains up to 2,000
+futures or spot trades. Each price line, liquidation tape and mini-candle ring
+retains up to 500 rows. Smaller configured limits still apply. Rolling analytics,
+sealed five-minute candles, MM rows and the recording feed keep their normal scope.
+
+The call queues a local change. Existing readers keep following the same rings.
+A cursor behind the retained tail reports clipping. A selected chart keeps all
+its rows. Restoring depth makes space for future rows and grows the allocation
+only as needed. It does not recover discarded detail by itself.
+
+On opening a chart, show the live tail immediately. Include the market in the
+selection **before** calling `request_chart` on the same client. Keep it selected
+until the last consumer has finished reading, including asynchronous exports.
+There is no timeout on selection and no automatic network request. Keep the
+usual first load. On reopening, a cached success needs a new request only if
+`readers.archive_trimmed()` reports actual loss of archive-backed data. Check
+this on demand, with at most one request in flight for the chart. A successful
+full-depth application clears the indication even for an empty archive.
+The core determines how far back it can supply history.
+
+### Minute screener and five-minute recording
+
+A busy market can trade through its tail in seconds. Use the trade reader to
+obtain UTC bars across the full available interval, including evicted trades.
+The same call works at normal depth. For example, reuse one output buffer
+across markets in a recorder.
+
+```rust
+use moonproto::state::TradeBarInterval;
+use std::collections::VecDeque;
+
+let mut bars = VecDeque::new();
+let oldest = tape.copy_utc_bars(TradeBarInterval::FiveMinutes, from, &mut bars);
+```
+
+Use `TradeBarInterval::Minute` for the screener. The result includes the bucket
+containing `from` and any forming bucket. Empty buckets are omitted. On the first
+pass, skip a bar starting before `oldest` and persist only closed intervals.
+Volumes are unsigned. Do not add mini-candles or trades over the same time
+range. The core's separate `candles_5m` reader is unchanged.
+
+Aggregates start on the first loss of trade detail from short retention.
+They keep up to 1,000 minute bars and 289 five-minute bars per affected tape
+(a day of closed intervals plus the forming bar).
+A full archive can replace overlapping bars. The extra storage goes away when
+the detailed tape covers the saved history or resumes normal full-depth eviction.
 
 ## Compact Capture Stations
 

@@ -11,11 +11,14 @@
 
 use std::mem::{size_of_val, MaybeUninit};
 use std::ptr::NonNull;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use parking_lot::{RwLock, RwLockReadGuard};
 
 use crate::MoonTime;
+
+mod trade_bars;
+pub use trade_bars::{TradeBar, TradeBarInterval};
 
 /// A copyable row that can be stored in the retained dense ring.
 pub trait SeqRingRow: Copy + Default + Send + Sync + 'static {}
@@ -258,7 +261,7 @@ impl<'a, T: SeqRingRow> SeqRingReadView<'a, T> {
 }
 
 struct SeqRingInner<T: SeqRingRow> {
-    warm_range: OnceLock<StableBackingRange>,
+    warm_range: RwLock<Option<StableBackingRange>>,
     state: RwLock<SeqRingState<T>>,
 }
 
@@ -268,9 +271,8 @@ struct StableBackingRange {
     byte_len: usize,
 }
 
-// The pointer names the fixed backing allocation owned by the enclosing
-// `SeqRingInner`. It is published only after allocation and never changes;
-// retaining the inner keeps the allocation alive.
+// The sole writer publishes the backing pointer under warm_range. Page walks
+// hold its read guard, so a resize cannot retire the allocation mid-walk.
 unsafe impl Send for StableBackingRange {}
 unsafe impl Sync for StableBackingRange {}
 
@@ -340,9 +342,12 @@ impl StableBackingRange {
 }
 
 struct SeqRingState<T: SeqRingRow> {
-    /// Empty until the first materialized row. `capacity` remains the public
-    /// retention limit even while no backing array is needed.
+    /// Physical slots may lag the logical limit after promotion. An unused
+    /// ring has no allocation. Once materialized, slots always cover `len`.
     rows: Box<[T]>,
+    short: bool,
+    trimmed: bool,
+    trade_bars: Option<Box<trade_bars::TradeBars>>,
     capacity: usize,
     next_seq: u64,
     #[cfg(any(test, feature = "diagnostics"))]
@@ -356,9 +361,12 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
             return Err(SeqRingError::ZeroCapacity);
         }
         let inner = Arc::new(SeqRingInner {
-            warm_range: OnceLock::new(),
+            warm_range: RwLock::new(None),
             state: RwLock::new(SeqRingState {
                 rows: Box::new([]),
+                short: false,
+                trimmed: false,
+                trade_bars: None,
                 capacity,
                 next_seq: 0,
                 #[cfg(any(test, feature = "diagnostics"))]
@@ -385,10 +393,16 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
     /// aggregates instead of disappearing silently.
     pub(crate) fn push_with_evicted(&mut self, row: T) -> (u64, Option<T>) {
         let mut state = self.inner.state.write();
-        state.ensure_rows(&self.inner.warm_range);
+        self.push_locked(&mut state, row)
+    }
+
+    #[inline]
+    fn push_locked(&self, state: &mut SeqRingState<T>, row: T) -> (u64, Option<T>) {
+        state.ensure_rows(state.len + 1, &self.inner.warm_range);
         let seq = state.next_seq;
         let idx = state.slot_index(seq);
         let evicted = if state.len == state.capacity {
+            state.trimmed |= state.short;
             Some(state.rows[idx])
         } else {
             state.len += 1;
@@ -400,13 +414,21 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
         (seq, evicted)
     }
 
+    // Preserve the sequence space and the shared reader identity across depth
+    // changes. Only the physical position of each retained sequence changes.
+    pub(crate) fn resize(&mut self, normal: usize, limit: usize) {
+        self.inner.state.write().resize(normal, limit, &self.inner.warm_range);
+    }
+
     /// Advance the ring with a default-valued slot without materializing the
     /// backing array. Used by slot-aligned optional companion histories.
     pub(crate) fn push_default_lazy(&mut self) -> u64 {
         let mut state = self.inner.state.write();
         let seq = state.next_seq;
-        let idx = state.slot_index(seq);
         if !state.rows.is_empty() {
+            let needed = state.len + 1;
+            state.ensure_rows(needed, &self.inner.warm_range);
+            let idx = state.slot_index(seq);
             state.rows[idx] = T::default();
         }
         if state.len < state.capacity {
@@ -432,13 +454,15 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
             return;
         }
         let mut state = self.inner.state.write();
-        state.ensure_rows(&self.inner.warm_range);
+        let needed = state.len + rows.len();
+        state.ensure_rows(needed, &self.inner.warm_range);
         for &row in rows {
             let seq = state.next_seq;
             let idx = state.slot_index(seq);
             if state.len < state.capacity {
                 state.len += 1;
             } else {
+                state.trimmed |= state.short;
                 evicted.push(state.rows[idx]);
             }
             state.rows[idx] = row;
@@ -454,7 +478,11 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
     /// is published under one write lock and receives fresh sequence numbers;
     /// existing consumers are notified to restart from the oldest row.
     pub(crate) fn replace_batch(&mut self, rows: &[T]) {
-        let mut state = self.inner.state.write();
+        self.replace_locked(&mut self.inner.state.write(), rows);
+    }
+
+    fn replace_locked(&self, state: &mut SeqRingState<T>, rows: &[T]) {
+        state.trimmed = state.short && (state.trimmed || rows.len() > state.capacity);
         let rows = if rows.len() > state.capacity {
             &rows[rows.len() - state.capacity..]
         } else {
@@ -462,7 +490,7 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
         };
         state.len = 0;
         if !rows.is_empty() {
-            state.ensure_rows(&self.inner.warm_range);
+            state.ensure_rows(rows.len(), &self.inner.warm_range);
             for &row in rows {
                 let seq = state.next_seq;
                 let idx = state.slot_index(seq);
@@ -480,7 +508,7 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
         if !state.contains_seq(seq) {
             return false;
         }
-        state.ensure_rows(&self.inner.warm_range);
+        state.ensure_rows(0, &self.inner.warm_range);
         let idx = state.slot_index(seq);
         state.rows[idx] = row;
         state.bump_revision();
@@ -494,6 +522,8 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
         }
         state.next_seq = 0;
         state.len = 0;
+        state.trimmed = false;
+        state.trade_bars = None;
     }
 
     /// Touch the materialized backing pages without taking the ring lock.
@@ -501,12 +531,12 @@ impl<T: SeqRingRow> SeqRingWriter<T> {
     /// `SeqRingWriter` is single-owner and not cloneable. The retained-history
     /// worker calls this only between writes, while public handles are readers.
     pub(crate) fn warm_up_pages(&mut self, page_size: usize) -> usize {
-        let Some(range) = self.inner.warm_range.get().copied() else {
+        let range = self.inner.warm_range.read();
+        let Some(range) = range.as_ref() else {
             return 0;
         };
         // SAFETY: `&mut self` belongs to the sole history writer, so no row
-        // mutation can overlap this read-only page walk. `inner` keeps the
-        // fixed backing allocation alive for the complete call.
+        // mutation can overlap this read-only page walk.
         unsafe { range.touch_pages(page_size) }
     }
 }
@@ -519,7 +549,8 @@ impl<T: SeqRingRow> SeqRingReader<T> {
         let Some(page_size) = crate::state::memory_warmup::system_page_size() else {
             return SeqRingMemoryResidency::default();
         };
-        let Some(range) = self.inner.warm_range.get().copied() else {
+        let range = self.inner.warm_range.read();
+        let Some(range) = range.as_ref() else {
             return SeqRingMemoryResidency {
                 materialized_pages: 0,
                 resident_pages: crate::state::memory_warmup::resident_page_count(0, 0, page_size),
@@ -533,6 +564,10 @@ impl<T: SeqRingRow> SeqRingReader<T> {
                 page_size,
             ),
         }
+    }
+
+    pub(crate) fn trimmed(&self) -> bool {
+        self.inner.state.read().trimmed
     }
 
     pub fn capacity(&self) -> usize {
@@ -844,7 +879,7 @@ impl<T: SeqRingTimedRow> SeqRingReader<T> {
         let mut acc = Some(init);
         let mut copied = 0usize;
 
-        if limit > 0 && from_ms < to_ms {
+        if limit > 0 && from_ms < to_ms && start_seq < bounds.next_seq {
             let mut seq = start_seq;
             let mut slot = state.slot_index(start_seq);
             while seq < bounds.next_seq && copied < limit {
@@ -857,7 +892,7 @@ impl<T: SeqRingTimedRow> SeqRingReader<T> {
                 }
                 seq += 1;
                 slot += 1;
-                if slot == state.capacity {
+                if slot == state.rows.len() {
                     slot = 0;
                 }
             }
@@ -979,13 +1014,42 @@ impl<T: SeqRingQtyRow> SeqRingReader<T> {
 }
 
 impl<T: SeqRingRow> SeqRingState<T> {
-    fn ensure_rows(&mut self, warm_range: &OnceLock<StableBackingRange>) {
-        if self.rows.is_empty() {
-            self.rows = vec![T::default(); self.capacity].into_boxed_slice();
-            if let Some(range) = StableBackingRange::from_rows(&mut self.rows) {
-                let _ = warm_range.set(range);
+    fn resize(&mut self, normal: usize, limit: usize, warm_range: &RwLock<Option<StableBackingRange>>) {
+        let capacity = normal.min(limit);
+        if self.capacity == capacity {
+            return;
+        }
+        self.capacity = capacity;
+        self.short = capacity < normal;
+        self.trimmed |= self.len > capacity;
+        self.len = self.len.min(capacity);
+        // Promotion changes the limit immediately. Grow the allocation only
+        // once incoming data actually needs more space than the short tail.
+        if self.rows.len() > capacity {
+            self.reallocate(warm_range);
+        }
+        self.bump_revision();
+    }
+
+    fn ensure_rows(&mut self, needed: usize, warm_range: &RwLock<Option<StableBackingRange>>) {
+        if self.rows.len() < self.capacity && (self.rows.is_empty() || needed > self.rows.len()) {
+            self.reallocate(warm_range);
+        }
+    }
+
+    #[cold]
+    fn reallocate(&mut self, warm_range: &RwLock<Option<StableBackingRange>>) {
+        let mut rows = vec![T::default(); self.capacity].into_boxed_slice();
+        if !self.rows.is_empty() {
+            let start = self.next_seq - self.len as u64;
+            let (a, b) = self.slices(start, self.next_seq);
+            let (before, after) = rows.split_at_mut((start % self.capacity as u64) as usize);
+            for (dst, src) in after.iter_mut().chain(before).zip(a.iter().chain(b)) {
+                *dst = *src;
             }
         }
+        *warm_range.write() = StableBackingRange::from_rows(&mut rows);
+        self.rows = rows;
     }
 
     fn bounds(&self) -> SeqRingBounds {
@@ -1029,7 +1093,7 @@ impl<T: SeqRingRow> SeqRingState<T> {
     }
 
     fn slot_index(&self, seq: u64) -> usize {
-        (seq % self.capacity as u64) as usize
+        (seq % self.rows.len() as u64) as usize
     }
 
     #[cfg(any(test, feature = "diagnostics"))]
@@ -1051,7 +1115,7 @@ impl<T: SeqRingRow> SeqRingState<T> {
             return (&[], &[]);
         }
         let start = self.slot_index(start_seq);
-        let first_len = len.min(self.capacity - start);
+        let first_len = len.min(self.rows.len() - start);
         let second_len = len - first_len;
         (
             &self.rows[start..start + first_len],
@@ -1069,7 +1133,7 @@ impl<T: SeqRingRow> SeqRingInner<T> {
         drop(state);
 
         let mut state = self.state.write();
-        state.ensure_rows(&self.warm_range);
+        state.ensure_rows(0, &self.warm_range);
         drop(state);
         self.state.read()
     }
@@ -1078,7 +1142,10 @@ impl<T: SeqRingRow> SeqRingInner<T> {
 impl<T: SeqRingTimedRow> SeqRingState<T> {
     fn first_seq_at_or_after_time_ms(&self, time_ms: i64) -> u64 {
         let bounds = self.bounds();
-        // Consecutive seqs map to consecutive slots (`seq % capacity`). Hoist
+        if bounds.len == 0 {
+            return bounds.next_seq;
+        }
+        // Consecutive seqs map to consecutive physical slots. Hoist
         // the single modulo out of the loop and advance the slot with a cheap
         // wrap, so chart/history scans do not spend work on per-row int64 DIV.
         let mut slot = self.slot_index(bounds.oldest_seq);
@@ -1087,7 +1154,7 @@ impl<T: SeqRingTimedRow> SeqRingState<T> {
                 return seq;
             }
             slot += 1;
-            if slot == self.capacity {
+            if slot == self.rows.len() {
                 slot = 0;
             }
         }
@@ -1109,7 +1176,7 @@ impl<T: SeqRingTimedRow> SeqRingState<T> {
             }
             min_time_ms = min_time_ms.min(row_time_ms);
             slot += 1;
-            if slot == self.capacity {
+            if slot == self.rows.len() {
                 slot = 0;
             }
         }

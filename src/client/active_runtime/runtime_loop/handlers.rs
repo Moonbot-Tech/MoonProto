@@ -198,6 +198,11 @@ pub(super) fn handle_command(
             dispatcher.set_deltas_by_trades(enabled);
             false
         }
+        RuntimeCommand::SetFullMarkets(names) => {
+            client.subscriptions.subscription_registry.lock().full_markets = names.clone();
+            dispatcher.set_full_markets(names);
+            false
+        }
         RuntimeCommand::MarketStatsRefresh(payload) => {
             client.send_typed_domain_cmd(payload, Command::API);
             false

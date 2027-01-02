@@ -26,7 +26,7 @@ use crate::state::history::{
     TradesPacketTimeShift,
 };
 use crate::state::history_store::{
-    MarketHistoryConfig, MarketHistoryReadHandle, MarketHistoryReaders, MarketHistoryRegistry,
+    FullMarkets, MarketHistoryConfig, MarketHistoryReadHandle, MarketHistoryReaders, MarketHistoryRegistry,
     TradeStorageScope,
 };
 use crate::MoonTime;
@@ -136,6 +136,7 @@ pub(crate) struct MarketHistoryWorker {
 enum MarketHistoryCommand {
     SetEpsProfile(EpsProfile),
     SetDeltasByTrades(bool),
+    SetFullMarkets(FullMarkets),
     ConfigureMarkets {
         market_names: Vec<Arc<str>>,
         scope: Option<TradeStorageScope>,
@@ -285,6 +286,10 @@ impl Drop for MarketHistoryWorker {
 }
 
 impl MarketHistoryHandle {
+    pub(crate) fn set_full_markets(&self, names: FullMarkets) {
+        let _ = self.tx.send(MarketHistoryCommand::SetFullMarkets(names));
+    }
+
     #[cfg(any(test, feature = "diagnostics"))]
     pub(crate) fn profile_snapshot(&self) -> crate::client::ProtocolMetricsSnapshot {
         self.profile.snapshot(0)
@@ -602,6 +607,7 @@ fn handle_worker_command(
         Ok(MarketHistoryCommand::SetDeltasByTrades(enabled)) => {
             registry.set_deltas_by_trades(enabled);
         }
+        Ok(MarketHistoryCommand::SetFullMarkets(names)) => registry.set_full_markets(names),
         Ok(MarketHistoryCommand::ConfigureMarkets {
             market_names,
             scope,

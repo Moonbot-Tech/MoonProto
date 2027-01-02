@@ -39,6 +39,7 @@ use self::derived::combine_deltas;
 pub(crate) use self::registry::MarketHistoryRegistry;
 
 type SharedMarketName = Arc<str>;
+pub(crate) type FullMarkets = Option<Arc<std::collections::HashSet<String>>>;
 
 #[derive(Clone, Default)]
 pub struct MarketHistoryReaders {
@@ -51,6 +52,24 @@ pub struct MarketHistoryReaders {
     pub mark_prices: Option<SeqRingReader<MarkPricePoint>>,
     pub mini_candles: Option<SeqRingReader<MiniCandle>>,
     pub candles_5m: Option<SeqRingReader<Candle5mRow>>,
+}
+
+impl MarketHistoryReaders {
+    /// Has reduced depth actually displaced data that a chart archive can restore?
+    /// Check on renewed demand, after selecting this market for full history.
+    pub fn archive_trimmed(&self) -> bool {
+        self.trades_trimmed() || self.prices_trimmed()
+            || self.mini_candles.as_ref().is_some_and(SeqRingReader::trimmed)
+            || self.liquidations.as_ref().is_some_and(SeqRingReader::trimmed)
+    }
+
+    fn trades_trimmed(&self) -> bool {
+        self.futures_trades.as_ref().is_some_and(SeqRingReader::trimmed)
+    }
+
+    fn prices_trimmed(&self) -> bool {
+        self.last_prices.as_ref().is_some_and(SeqRingReader::trimmed)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -207,6 +226,36 @@ impl MarketHistoryStore {
         self.futures_archive_end = None;
         self.heatmap_end = MoonTime::MIN;
         self.read_handle.inner.write().readers = r.clone();
+    }
+
+    fn set_short(&mut self, cfg: MarketHistoryConfig, short: bool) {
+        let trades = if short { 2_000 } else { usize::MAX };
+        let points = if short { 500 } else { usize::MAX };
+        if let Some(writer) = &mut self.futures_trades {
+            let compact = self.mini_candles.as_ref().map(|_| &mut self.evicted_futures_for_compaction);
+            writer.resize_trades(cfg.futures_trades_capacity, trades, compact);
+        }
+        if let Some(writer) = &mut self.spot_trades {
+            writer.resize_trades(cfg.spot_trades_capacity, trades, None);
+        }
+        if let Some(writer) = &mut self.last_prices {
+            writer.resize(cfg.last_price_capacity, points);
+        }
+        if let Some(writer) = &mut self.mark_prices {
+            writer.resize(cfg.last_price_capacity, points);
+        }
+        if let Some(writer) = &mut self.liquidations {
+            writer.resize(cfg.liquidation_capacity, points);
+        }
+        if let Some(writer) = &mut self.mini_candles {
+            writer.resize(cfg.mini_candles_capacity, points);
+        }
+        if short && !self.evicted_futures_for_compaction.is_empty() {
+            // Fold the displaced rows now. Do not retain a full tape in scratch space.
+            self.compact_evicted_futures(MoonTime::MAX);
+            self.evicted_futures_for_compaction = Vec::new();
+            self.mini_scratch = Vec::new();
+        }
     }
 
     pub(crate) fn set_eps_profile(&mut self, eps_profile: EpsProfile) {
@@ -377,6 +426,8 @@ impl MarketHistoryStore {
         archive: &crate::commands::market_history::MarketHistoryArchive,
         now_time: MoonTime,
     ) -> crate::state::MarketHistoryApplySummary {
+        let trades_trimmed = self.readers.trades_trimmed();
+        let prices_trimmed = self.readers.prices_trimmed();
         let futures = self.merge_futures_archive(&archive.futures_trades);
         if let Some(entries) = &archive.heatmap {
             self.merge_heatmap(entries);
@@ -406,13 +457,15 @@ impl MarketHistoryStore {
         let rebuild = !self.live_analytics;
         #[cfg(not(feature = "trade-feed"))]
         let rebuild = true;
-        if rebuild {
+        if rebuild && !trades_trimmed && !self.readers.trades_trimmed() {
             self.rolling_volumes = RollingTradeVolumes::default();
             for row in &futures {
                 self.rolling_volumes
                     .add_trade_with_quantity(*row, row.quantity());
             }
             self.rolling_volumes_publish_dirty = true;
+        }
+        if rebuild && !prices_trimmed && !self.readers.prices_trimmed() {
             self.rolling_last_price_ranges = RollingPriceRanges::default();
             for row in &prices {
                 self.rolling_last_price_ranges
@@ -511,7 +564,10 @@ impl MarketHistoryStore {
         let capacity = reader.capacity();
         let mut rows = Vec::new();
         reader.copy_last(capacity, &mut rows);
-        let Some(first) = archive.iter().map(|row| row.time).min() else { return rows; };
+        let Some(first) = archive.iter().map(|row| row.time).min() else {
+            writer.acknowledge_archive();
+            return rows;
+        };
         let last = archive.iter().map(|row| row.time).max().unwrap();
         let mut cut = last;
         if let (Some(live_first), Some(live_last)) = (rows.iter().map(|row| row.time).min(), rows.iter().map(|row| row.time).max()) {
@@ -524,6 +580,7 @@ impl MarketHistoryStore {
             }
         }
         if cut < first {
+            writer.acknowledge_archive();
             return rows;
         }
         // The same trades can be aggregated differently in each input. Select whole time regions,
@@ -531,10 +588,10 @@ impl MarketHistoryStore {
         rows.retain(|row| row.time < first || row.time > cut);
         rows.extend(archive.iter().copied().filter(|row| row.time <= cut));
         rows.sort_by_key(|row| row.time);
+        writer.replace_trades(&rows);
         if rows.len() > capacity {
             rows.drain(..rows.len() - capacity);
         }
-        writer.replace_batch(&rows);
         self.futures_archive_end = Some(self.futures_archive_end.map_or(cut, |previous| previous.max(cut)));
         rows
     }
@@ -646,7 +703,7 @@ impl MarketHistoryStore {
 
     // parity: MoonBot MoonProtoEngine.pas:ProcessTradesStream (spot trade -> m.SpotTrades)
     pub(crate) fn append_spot_trade(&mut self, row: TradeHistoryRow) -> Option<u64> {
-        self.spot_trades.as_mut().map(|writer| writer.push(row))
+        self.spot_trades.as_mut().map(|writer| writer.push_trade(row).0)
     }
 
     // parity: MoonBot MoonProtoEngine.pas:ProcessTradesStream (spot section -> m.SpotTrades)
@@ -757,7 +814,7 @@ impl MarketHistoryStore {
 
     fn push_retained_futures_trade(&mut self, row: TradeHistoryRow) -> Option<u64> {
         if let Some(writer) = self.futures_trades.as_mut() {
-            let (seq, evicted) = writer.push_with_evicted(row);
+            let (seq, evicted) = writer.push_trade(row);
             if let Some(evicted) = evicted {
                 self.evicted_futures_for_compaction.push(evicted);
             }
@@ -861,10 +918,10 @@ where
     rows.extend_from_slice(&live);
     rows.sort_unstable_by(&compare);
     rows.dedup_by(|left, right| compare(left, right) == Ordering::Equal);
+    writer.replace_batch(&rows);
     if rows.len() > capacity {
         rows.drain(..rows.len() - capacity);
     }
-    writer.replace_batch(&rows);
     rows
 }
 

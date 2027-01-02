@@ -160,3 +160,26 @@ fn chart_only_rows_never_leak_into_an_mm_only_feed() {
     assert!(d.market_history_readers("ETHUSDT").is_none());
     assert_eq!(d.market_history_readers("BTCUSDT").unwrap().mm_orders.unwrap().bounds().len, 1);
 }
+
+#[test]
+fn short_tapes_do_not_change_feed_scope_or_drop_recording() {
+    let mut d = setup();
+    let (mut plan, reader) = FeedScope::new(
+        TradeFeedConfig::new(K::TRADES, 2.try_into().unwrap()).with_analytics()
+    );
+    d.set_full_markets(Some(Arc::new(["ETHUSDT".into()].into())));
+    set(&mut d, &plan);
+    assert!(d.flush_market_history(mt(45000.0)));
+    assert!(d.market_history_readers("ETHUSDT").unwrap().futures_trades.is_none());
+    plan.charts.insert("BTCUSDT".into());
+    set(&mut d, &plan);
+    live(&mut d, &trades_payload_with_market_sections(1, &[0, 1]));
+    assert!(d.flush_market_history(mt(45000.0)));
+    let tape = d.market_history_readers("BTCUSDT").unwrap().futures_trades.unwrap();
+    assert_eq!(tape.capacity(), 2_000);
+    assert_eq!(reader.try_recv().unwrap().sections().count(), 2);
+    d.set_full_markets(None);
+    assert!(d.flush_market_history(mt(45000.0)));
+    assert!(tape.capacity() > 2_000);
+    assert!(d.market_history_readers("ETHUSDT").unwrap().futures_trades.is_none());
+}

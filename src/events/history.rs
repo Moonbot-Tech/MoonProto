@@ -34,6 +34,7 @@ impl EventDispatcher {
         self.market_history_auto_enabled = false;
         handle.set_eps_profile(self.eps_profile);
         handle.set_deltas_by_trades(self.deltas_by_trades);
+        handle.set_full_markets(self.full_markets.clone());
         self.market_history = Some(handle);
         self.last_market_history_scope = None;
         self.last_market_history_markets_version = None;
@@ -248,6 +249,16 @@ impl EventDispatcher {
         }
     }
 
+    pub(crate) fn set_full_markets(&mut self, names: FullMarkets) {
+        if self.full_markets == names {
+            return;
+        }
+        self.full_markets = names;
+        if let Some(handle) = &self.market_history {
+            handle.set_full_markets(self.full_markets.clone());
+        }
+    }
+
     fn ensure_default_market_history_worker(&mut self, has_active_market: bool) {
         if self.trade_storage_scope.is_none() {
             if self.owned_market_history.is_some() {
@@ -273,6 +284,9 @@ impl EventDispatcher {
         if let Some(handle) = &self.market_history {
             handle.set_eps_profile(self.eps_profile);
             handle.set_deltas_by_trades(self.deltas_by_trades);
+            if self.full_markets.is_some() {
+                handle.set_full_markets(self.full_markets.clone());
+            }
         }
         self.last_market_history_scope = None;
         self.last_market_history_markets_version = None;

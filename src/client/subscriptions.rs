@@ -117,6 +117,7 @@ pub(crate) struct SubscriptionRegistry {
     pub orderbook_subs: HashSet<String>,
     pub all_trades_intent: AllTradesIntent,
     pub trades_storage_scope: crate::state::TradeStorageScope,
+    pub full_markets: crate::state::history_store::FullMarkets,
     /// Last server-side `IsMMOrdersSubscribed` flag.
     ///
     /// Delphi updates it through two paths: `emk_SubscribeAllTrades` with a bool parameter

@@ -1177,6 +1177,7 @@ fn supervise_runtime_loop(
             client.set_lifecycle_event_sender(Some(lifecycle_tx.clone()));
             let mut dispatcher = crate::events::EventDispatcher::new();
             dispatcher.set_market_history_sizing(market_history_sizing);
+            dispatcher.set_full_markets(shared_state.subscription_registry.lock().full_markets.clone());
 
             runtime_loop(
                 client,
@@ -1208,7 +1209,11 @@ fn supervise_runtime_loop(
                 } else { None };
                 connect.init.initial_strategies = None;
                 connect.init.subscribe_orderbooks.clear();
-                *registry = SubscriptionRegistry { logs_sub: Some(connect.init.subscribe_logs), ..Default::default() };
+                *registry = SubscriptionRegistry {
+                    logs_sub: Some(connect.init.subscribe_logs),
+                    full_markets: registry.full_markets.take(),
+                    ..Default::default()
+                };
                 super::subscriptions::refresh_subscription_summary(&shared_state.subscription_summary,
                     &shared_state.subscription_trade_storage_intent, &registry);
             },

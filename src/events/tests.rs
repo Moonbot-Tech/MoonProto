@@ -2400,6 +2400,28 @@ fn default_history_worker_uses_client_sizing_policy() {
 }
 
 #[test]
+fn full_market_selection_survives_worker_recreation_without_subscribing() {
+    let mut d = EventDispatcher::new();
+    d.set_market_history_sizing(MarketHistorySizing::Compact);
+    d.set_full_markets(Some(Arc::new(["A".to_owned()].into())));
+    seed_event_markets(&mut d, &["A", "B"]);
+    assert!(d.market_history.is_none());
+    for _ in 0..2 {
+        d.set_trade_storage_scope(Some(&TradeStorageScope::All), 45_000.0);
+        assert!(d.flush_market_history(mt(45_000.0)));
+        let a = d.market_history_readers("A").unwrap().futures_trades.unwrap();
+        let b = d.market_history_readers("B").unwrap().futures_trades.unwrap();
+        assert_eq!((a.capacity(), b.capacity()), (5_000, 2_000));
+        d.set_full_markets(None);
+        assert!(d.flush_market_history(mt(45_000.0)));
+        assert_eq!(b.capacity(), 5_000);
+        d.set_full_markets(Some(Arc::new(["A".to_owned()].into())));
+        d.set_trade_storage_scope(None, 45_000.0);
+        assert!(d.market_history.is_none());
+    }
+}
+
+#[test]
 fn inactive_history_configuration_is_cached_and_new_markets_invalidate_it() {
     let mut d = EventDispatcher::new();
     seed_event_markets(&mut d, &["BTCUSDT"]);

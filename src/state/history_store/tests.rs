@@ -1803,3 +1803,127 @@ fn delphi_heatmap_survives_retry_capacity_and_a_later_live_group() {
         assert_eq!(pairs, [map[496], map[497], map[498], (newest, taker)]);
     }
 }
+
+#[test]
+fn short_history_preserves_active_charts_and_only_flags_real_archive_loss() {
+    let cfg = MarketHistorySizing::Auto.resolve(None);
+    let mut reg = MarketHistoryRegistry::new(cfg);
+    let select = |name: &str| Some(Arc::new([name.to_owned()].into()));
+    reg.configure_markets(&["A", "B"], Some(&TradeStorageScope::All));
+    for name in ["A", "B"] {
+        let store = reg.get_mut(name).unwrap();
+        for i in 0..3_000 {
+            store.append_futures_trade(archive_trade(i * 100, 1.0));
+        }
+    }
+    let a = reg.readers("A").unwrap().futures_trades.unwrap();
+    let b = reg.readers("B").unwrap();
+    let active = a.bounds();
+    reg.set_full_markets(select("A"));
+    assert_eq!(a.bounds(), active);
+    assert_eq!(b.futures_trades.as_ref().unwrap().bounds().len, 2_000);
+    assert!(b.mini_candles.as_ref().unwrap().bounds().len > 0);
+    assert_eq!(b.last_prices.as_ref().unwrap().capacity(), 500);
+    assert_eq!(b.mm_orders.as_ref().unwrap().capacity(), cfg.mm_orders_capacity);
+    assert_eq!(b.candles_5m.as_ref().unwrap().capacity(), cfg.candles_5m_capacity);
+    assert!(b.archive_trimmed());
+    reg.set_full_markets(select("B"));
+    assert_eq!(b.futures_trades.as_ref().unwrap().capacity(), cfg.futures_trades_capacity);
+    assert!(b.archive_trimmed());
+    let now = MoonTime::from_unix_millis(299_999);
+    let store = reg.get_mut("B").unwrap();
+    let before = store.rolling_volumes_snapshot(now);
+    store.merge_market_history_archive(&Default::default(), now);
+    assert_eq!(store.rolling_volumes_snapshot(now), before);
+    assert!(!b.archive_trimmed());
+    reg.configure_markets(&["A", "B", "C"], Some(&TradeStorageScope::All));
+    let c = reg.readers("C").unwrap();
+    assert_eq!(c.spot_trades.as_ref().unwrap().capacity(), 2_000);
+    for i in 0..2_001 {
+        let store = reg.get_mut("C").unwrap();
+        store.append_spot_trade(archive_trade(i, 1.0));
+        store.append_mark_price(100., now, true);
+    }
+    assert!(!c.archive_trimmed());
+    reg.set_full_markets(None);
+    assert_eq!(c.spot_trades.as_ref().unwrap().capacity(), cfg.spot_trades_capacity);
+    assert!(!c.archive_trimmed());
+    reg.set_full_markets(Some(Arc::default()));
+    for i in 0..500 {
+        reg.get_mut("C").unwrap().append_last_price(100., archive_trade(i, 1.).time, 99., 101., true, false);
+    }
+    assert!(!c.archive_trimmed());
+    reg.get_mut("C").unwrap().append_last_price(101., now, 99., 101., true, false);
+    assert!(c.archive_trimmed());
+}
+
+#[test]
+fn short_history_keeps_exact_utc_bars_when_a_full_five_minutes_no_longer_fits() {
+    use crate::state::TradeBarInterval::{FiveMinutes, Minute};
+    use std::collections::VecDeque;
+    let cfg = MarketHistoryConfig { futures_trades_capacity: 48_000, ..Default::default() };
+    let mut full = MarketHistoryStore::new(cfg);
+    let mut short = MarketHistoryStore::new(cfg);
+    let full_tape = full.readers().futures_trades.unwrap();
+    let readers = short.readers();
+    let tape = readers.futures_trades.as_ref().unwrap();
+    let rows: Vec<_> = (0..14_400).map(|i| TradeHistoryRow {
+        price: 100.0 + (i % 37) as f32 * 0.123,
+        ..archive_trade(i * 25, (i % 11 - 5) as f32 * 0.113)
+    }).collect();
+    let compare = || {
+        for interval in [Minute, FiveMinutes] {
+            let (mut expected, mut actual) = (VecDeque::new(), VecDeque::new());
+            full_tape.copy_utc_bars(interval, MoonTime::MIN, &mut expected);
+            assert_eq!(tape.copy_utc_bars(interval, MoonTime::MIN, &mut actual), Some(MoonTime::ZERO));
+            assert_eq!(actual, expected);
+            assert_eq!(actual.len(), if interval == Minute { 6 } else { 2 });
+        }
+    };
+    short.set_short(cfg, true);
+    for &row in &rows {
+        short.append_futures_trade(row);
+        full.append_futures_trade(row);
+    }
+    let now = MoonTime::from_unix_millis(360_000);
+    short.refresh_derived_analytics(now);
+    full.refresh_derived_analytics(now);
+    assert_eq!(short.derived_snapshot(), full.derived_snapshot());
+    assert!(readers.archive_trimmed());
+    assert!(tape.read_at_seq(tape.bounds().oldest_seq).unwrap().unix_millis() > 300_000);
+    compare();
+    short.set_short(cfg, false);
+    compare();
+    for start in [4_000, 0] {
+        let archive = crate::commands::market_history::MarketHistoryArchive {
+            futures_trades: rows[start..].to_vec(), ..Default::default()
+        };
+        short.merge_market_history_archive(&archive, now);
+        assert!(!readers.archive_trimmed());
+        compare();
+        short.set_short(cfg, true);
+        compare();
+        short.set_short(cfg, false);
+    }
+}
+
+#[test]
+fn short_tape_covers_a_day_of_closed_bars_plus_the_forming_bar() {
+    use crate::state::TradeBarInterval::{FiveMinutes, Minute};
+    let cfg = MarketHistorySizing::Compact.resolve(None);
+    let mut store = MarketHistoryStore::new(cfg);
+    store.set_short(cfg, true);
+    for i in 0..=3_000 {
+        store.append_spot_trade(archive_trade(i * 60_000, -1.0));
+    }
+    let tape = store.readers().spot_trades.unwrap();
+    let mut bars = std::collections::VecDeque::new();
+    tape.copy_utc_bars(Minute, MoonTime::ZERO, &mut bars);
+    assert_eq!(bars.len(), 1_000);
+    let from = MoonTime::from_unix_millis((3_000 - 1_440) * 60_000);
+    assert_eq!(tape.copy_utc_bars(FiveMinutes, from, &mut bars), Some(from));
+    assert_eq!(bars.len(), 289);
+    assert_eq!(bars[0].volume, 5.);
+    assert_eq!(bars[288].volume, 1.);
+    assert!(!store.readers().archive_trimmed());
+}

@@ -120,7 +120,7 @@ pub use seq_ring::SeqRingMemoryResidency;
 pub(crate) use seq_ring::SeqRingWriter;
 pub use seq_ring::{
     PriceRange, QtySum, SeqRingBounds, SeqRingCursor, SeqRingDrainMeta, SeqRingPriceRow,
-    SeqRingQtyRow, SeqRingReadMeta, SeqRingReadView, SeqRingReader, SeqRingRow, SeqRingTimedRow,
+    SeqRingQtyRow, SeqRingReadMeta, SeqRingReadView, SeqRingReader, SeqRingRow, SeqRingTimedRow, TradeBar, TradeBarInterval,
 };
 pub use settings::{SettingsEvent, SettingsState};
 pub use strats::{StratEvent, StrategyEdit, StrategyEditStatus, StrategyInfo, StrategyResolution, StrategyResolutionKind, StratsState};

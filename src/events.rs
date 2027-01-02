@@ -42,6 +42,7 @@ use crate::commands::trade::OrderType;
 use crate::commands::ui::ClientSettingsCommand;
 use crate::protocol::Command;
 use crate::state::eps::EpsProfile;
+use crate::state::history_store::FullMarkets;
 use crate::state::{
     AccountEvent, AccountState, BalanceEvent, BalancesState, Candle5mRow, ChartAlertsState,
     ChartTextState, KernelHealth, MarketDerivedSnapshot, MarketHistoryCandlesSnapshot,
@@ -238,6 +239,7 @@ pub(crate) struct EventDispatcher {
     owned_market_history: Option<MarketHistoryWorker>,
     market_history_auto_enabled: bool,
     market_history_sizing: MarketHistorySizing,
+    full_markets: FullMarkets,
     /// Active Lib retained-storage scope from `Client::subscribe_*trades*`.
     /// `None` means trades stream is not subscribed and retained trade/candle/
     /// derived state must stay disabled.
@@ -305,6 +307,7 @@ impl Default for EventDispatcher {
             owned_market_history: None,
             market_history_auto_enabled: true,
             market_history_sizing: MarketHistorySizing::default(),
+            full_markets: None,
             trade_storage_scope: None,
             retain_mm_orders: false,
             deltas_by_trades: false,

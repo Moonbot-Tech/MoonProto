@@ -661,3 +661,38 @@ fn reader_clone_can_read_from_another_thread() {
     assert_eq!(out.last().copied(), Some(999));
     assert!(out.len() <= 16);
 }
+
+#[test]
+fn resize_keeps_reader_cursors_and_reindexes_wrapped_storage() {
+    let (mut writer, reader) = SeqRingWriter::<TimedRow>::new(11).unwrap();
+    let row = |i| TimedRow { time_ms: i, value: i };
+    writer.resize(11, 4);
+    assert_eq!(reader.cursor_at_or_after_time(MoonTime::ZERO), reader.cursor_from_now());
+    let mut rows = vec![];
+    assert_eq!(reader.copy_time_range_ms(0, 10, 11, &mut rows).copied, 0);
+    assert!(!reader.is_allocated());
+    writer.resize(11, 11);
+    for i in 0..19 {
+        writer.push(row(i));
+    }
+    let mut behind = reader.cursor_from_oldest();
+    let mut current = reader.cursor_from_now();
+    writer.resize(11, 4);
+    assert_eq!(reader.bounds().oldest_seq, 15);
+    assert!(reader.copy_new_since(&mut behind, 11, &mut rows).clipped);
+    assert_eq!(rows, (15..19).map(row).collect::<Vec<_>>());
+    writer.resize(11, 11);
+    assert_eq!(reader.inner.state.read().rows.len(), 4);
+    reader.copy_time_range_ms(16, 19, 11, &mut rows);
+    assert_eq!(rows, (16..19).map(row).collect::<Vec<_>>());
+    writer.push(row(19));
+    assert_eq!(reader.inner.state.read().rows.len(), 11);
+    assert_eq!(reader.copy_new_since(&mut current, 11, &mut rows).copied, 1);
+    assert_eq!(rows, [row(19)]);
+    writer.resize(11, 4);
+    writer.resize(11, 11);
+    writer.replace_batch(&(20..27).map(row).collect::<Vec<_>>());
+    reader.copy_last(11, &mut rows);
+    assert_eq!(rows, (20..27).map(row).collect::<Vec<_>>());
+    assert!(writer.warm_up_pages(4096) > 0);
+}

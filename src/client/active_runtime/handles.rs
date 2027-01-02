@@ -1759,6 +1759,17 @@ pub struct MoonHistory<'a> {
 }
 
 impl MoonHistory<'_> {
+    /// Select the markets that need full chart depth on this client.
+    ///
+    /// Pass the union of active consumers before requesting their archives.
+    /// An empty list shortens all charts. `None` restores the configured depth.
+    /// The history worker applies this asynchronously without changing subscriptions.
+    /// Existing readers and cursors follow the change.
+    pub fn set_full_markets(&self, markets: Option<Vec<String>>) -> Result<(), MoonClientError> {
+        let names = markets.map(|names| Arc::new(names.into_iter().collect()));
+        self.client.send_no_reply(RuntimeCommand::SetFullMarkets(names))
+    }
+
     /// Request the core's accumulated chart archive for a retained market.
     pub fn request_chart_for(
         &self,
