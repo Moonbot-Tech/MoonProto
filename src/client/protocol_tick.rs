@@ -36,7 +36,17 @@ impl ProtocolCore<'_> {
     }
 
     pub(crate) fn idle_wait_duration(&self) -> Duration {
-        Duration::from_millis(if self.client.cfg.market_history.is_compact() { 30 } else { DEFAULT_SLEEP_MS })
+        let client = &self.client;
+        let default = if client.cfg.market_history.is_compact() { 30 } else { DEFAULT_SLEEP_MS };
+        let requested = client.transport.runtime.as_ref().map_or(0, |r| r.idle_ms.load(Ordering::Relaxed));
+        if requested == 0 {
+            return Duration::from_millis(default);
+        }
+        // A longer idle wait must not throttle startup, ACK retries or paced transfers.
+        let active = !client.domain_ready_for_typed_send() || !client.authorized
+            || client.transport.recv_poller.is_none() || !client.pending_h.is_empty() || !client.sending.is_empty()
+            || client.transport.wide.as_ref().is_some_and(|wide| wide.has_work());
+        Duration::from_millis(if active { DEFAULT_SLEEP_MS } else { requested })
     }
 
     pub(crate) fn wait_for_data(&mut self) {
@@ -66,7 +76,7 @@ impl ProtocolCore<'_> {
             Err(e) => {
                 log::warn!(target: "moonproto::reader",
                     "UDP poller wait failed: {e}; falling back to sleep for this tick");
-                thread::sleep(timeout);
+                thread::sleep(Duration::from_millis(DEFAULT_SLEEP_MS));
             }
         }
         #[cfg(any(test, feature = "diagnostics"))]

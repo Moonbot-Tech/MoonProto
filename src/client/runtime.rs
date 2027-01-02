@@ -52,6 +52,10 @@ impl Client {
                 "UDP poller add failed: {e}; falling back to 5ms nonblocking recv probe");
             return;
         }
+        let poller = Arc::new(poller);
+        if let Some(runtime) = &self.transport.runtime {
+            *runtime.poller.lock() = Arc::downgrade(&poller);
+        }
         self.transport.recv_poller = Some(poller);
     }
 

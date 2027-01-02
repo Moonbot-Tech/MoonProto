@@ -34,6 +34,7 @@ pub(super) fn runtime_loop(
     deferred_commands: &mut VecDeque<RuntimeCommand>,
     market_reinit: bool,
 ) -> bool {
+    client.transport.runtime = Some(Arc::clone(&rx.control));
     let api_pending = Arc::clone(&client.pending_api.api_pending);
     let mut pending = RuntimePending::default();
     let mut startup = Some(RuntimeInitMachine::new(connect, &mut dispatcher));
@@ -829,6 +830,7 @@ mod tests {
     mod guarded_orders;
     mod selected_orders;
     mod force_cancel;
+    mod idle_wait;
     mod history_and_stops;
     mod report_chart;
     mod backtest;

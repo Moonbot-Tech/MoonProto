@@ -11,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod commands;
 mod command_queue;
+pub(super) use command_queue::RuntimeControl;
 use command_queue::{runtime_channel, RuntimeReceiver, RuntimeSender, reject_obsolete_command};
 mod backtest;
 mod telegram;
@@ -46,7 +47,7 @@ pub const DIAG_MARKET_HISTORY_FILL_SPAN_MS: i64 = 3_600_000;
 /// `MoonClient::connect` owns the protocol/runtime thread. It runs until
 /// [`Self::disconnect`] or drop, keeps reconnect/subscriptions/gap recovery
 /// alive, and exposes read snapshots plus user-intent commands. Applications do
-/// not choose a protocol-loop duration.
+/// not drive the protocol loop themselves.
 pub struct MoonClient {
     server_time_delta_ms: Arc<std::sync::atomic::AtomicI64>,
     tx: RuntimeSender,
@@ -66,6 +67,13 @@ pub struct MoonClient {
 }
 
 impl MoonClient {
+    /// Set this client's maximum network wait while idle, without reconnecting.
+    /// Whole milliseconds are clamped to 5..=100. `None` restores the profile
+    /// default (5 ms, 30 ms for Compact). UDP and queued commands wake the loop.
+    pub fn set_network_idle_wait(&self, wait: Option<Duration>) {
+        self.tx.set_idle_wait(wait);
+    }
+
     /// Start the Active Lib runtime and return immediately.
     ///
     /// The one-time connect/init sequence runs inside the owned runtime thread.

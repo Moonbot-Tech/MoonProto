@@ -131,7 +131,7 @@ impl ProtocolCore<'_> {
         let rearm_profile = crate::client::thread_cpu::ProfileTimer::start();
         if let Err(e) = poller.modify(sock, PollEvent::readable(1)) {
             log::warn!(target: "moonproto::reader", "UDP poller rearm failed: {e}");
-            self.client.transport.recv_poller = None;
+            self.client.clear_recv_poller();
         }
         #[cfg(any(test, feature = "diagnostics"))]
         self.client.metrics.protocol_metrics.record_profile_phase_labeled(

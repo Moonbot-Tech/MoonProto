@@ -3,6 +3,7 @@
 use crate::protocol::slicing;
 use polling::{Events as PollEvents, Poller};
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::Arc;
 
 /// Transport state carved out of [`super::Client`]: the UDP socket, the
 /// receive/send buffers, the slicing receiver, the bind-port cursor, the cached
@@ -24,7 +25,8 @@ pub(crate) struct ClientTransport {
     pub(crate) sliced_balance: i64,
     /// Readiness poller registered on `socket`; `None` when polling is unavailable
     /// (falls back to a 5 ms nonblocking recv probe).
-    pub(crate) recv_poller: Option<Poller>,
+    pub(crate) recv_poller: Option<Arc<Poller>>,
+    pub(super) runtime: Option<Arc<super::active_runtime::RuntimeControl>>,
     /// Reusable event buffer for `recv_poller.wait`.
     pub(crate) recv_events: PollEvents,
     /// Owner-local UDP scratch buffer, initialized once rather than on every probe.
@@ -78,6 +80,7 @@ impl ClientTransport {
             bulk_budget: Default::default(),
             sliced_balance: 0,
             recv_poller: None,
+            runtime: None,
             recv_events: PollEvents::new(),
             recv_buf: vec![0; 65535],
             cached_server_addr: None,

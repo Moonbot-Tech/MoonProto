@@ -748,6 +748,29 @@ Order actions with local stateful effects, such as replace/cancel/panic,
 stop/VStop, and immune clicks, are intents on `client.orders()`. The runtime
 owner applies them to live `Orders` before queueing protocol commands.
 
+## Idle Network Wait
+
+Adjust a connected client when it moves between the background and an open chart:
+
+```rust
+use std::time::Duration;
+
+client.set_network_idle_wait(Some(Duration::from_millis(80))); // background
+client.set_network_idle_wait(Some(Duration::from_millis(5)));  // foreground
+client.set_network_idle_wait(None); // restore this client's profile default
+```
+
+The default is 5 ms, or 30 ms for Compact. The override uses whole milliseconds
+clamped to 5 through 100. It survives reconnects and does not change retained
+history, subscriptions or the core. A new value interrupts the current wait.
+
+Incoming UDP and queued application commands (including order actions) wake
+the network thread immediately on all profiles. This removes the idle wait
+from the command path. The runtime still processes queued work in order.
+With an override, startup, reconnect, pending reliable sends and bulk transfers
+use the short 5 ms wait. On quiet connections, periodic checks can run up to
+one chosen interval later. Busy feeds already wake on incoming traffic.
+
 ## Periodic Refresh
 
 `ClientConfig.refresh` controls automatic background Engine API requests.
