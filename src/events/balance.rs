@@ -11,6 +11,13 @@ use crate::protocol::Command;
 use crate::state::epoch::epoch_is_ok;
 
 impl EventDispatcher {
+    pub(crate) fn invalidate_balance_confirmation(&mut self) {
+        if self.balances.last_confirmed_at.is_some() || self.balances.repair_pending {
+            self.balances.clear_confirmation();
+            self.balance_status_changed = true;
+        }
+    }
+
     fn request_session_profits(&mut self, now_ms: i64, actions: &mut Vec<ActiveAction>) {
         if self.markets.request_session_profits(now_ms) {
             actions.push(ActiveAction::RequestSessionProfits);
@@ -121,9 +128,14 @@ impl EventDispatcher {
                     .balance_digest(self.balances.global.balance_hash());
                 let totals_differ = self.balances.account_totals != account_totals;
                 if mine != digest || totals_differ {
+                    self.balance_status_changed |= !self.balances.repair_pending;
+                    self.balances.repair_pending = true;
                     log::info!(target: "moonproto::balance",
                         "Balance mismatch (core {digest:016x}, local {mine:016x}, totals differ={totals_differ}), requesting full snapshot");
                     actions.push(ActiveAction::BalanceDigest { digest: mine });
+                } else {
+                    self.balances.confirm();
+                    self.balance_status_changed = true;
                 }
             }
             _ => {}

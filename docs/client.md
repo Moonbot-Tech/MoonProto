@@ -678,8 +678,10 @@ for how to display the separate waiting list.
 
 ## Balance Snapshot Request
 
-Regular UI code queues a full balance refresh and reads the balance model after
-balance events:
+For a freshness indicator, read the [confirmation status](balances.md#confirmation-status)
+from the latest snapshot. A successful periodic check can be silent.
+
+To request an explicit refresh, queue it and read the model after balance events.
 
 ```rust
 client.balances().refresh()?;

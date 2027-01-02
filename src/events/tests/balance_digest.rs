@@ -81,7 +81,10 @@ fn balance_digest_repairs_dropped_update_for_one_client_without_exchange_request
 
     // B misses the ETH update. A has exactly the server's current rows.
     let update = balance_rows(4, 11, &[("ETHUSDT", 123, 12.5)]);
+    let before = da.snapshot();
+    let confirmed = before.balances().last_confirmed_at.unwrap();
     receive(&mut da, &a, &update);
+    assert_eq!(da.snapshot().balances().last_confirmed_at, Some(confirmed));
     let server_digest = digest(&da);
     let old_digest = digest(&db);
     assert_ne!(old_digest, server_digest);
@@ -90,7 +93,12 @@ fn balance_digest_repairs_dropped_update_for_one_client_without_exchange_request
     assert!(events.is_empty());
     assert!(sent.is_empty(), "matching state must not request Full");
 
+    let last_good = db.snapshot().balances().last_confirmed_at.unwrap();
     let (events, sent) = receive(&mut db, &b, &packet);
+    let pending = db.snapshot();
+    assert!(pending.balances().repair_pending);
+    assert_eq!(pending.balances().last_confirmed_at, Some(last_good));
+    assert!(!da.snapshot().balances().repair_pending);
     assert!(events.is_empty(), "repair is internal, not a UI event");
     assert_eq!(sent.len(), 1);
     let request = &sent[0];
@@ -113,7 +121,11 @@ fn balance_digest_repairs_dropped_update_for_one_client_without_exchange_request
     let next = build_balance_digest(101, 20, server_digest);
     assert_eq!(receive(&mut db, &b, &next).1.len(), 1);
     let repaired = balance_rows(3, 21, &[("BTCUSDT", 77, -42.4), ("ETHUSDT", 123, 12.5)]);
+    let repair_started = std::time::Instant::now();
     let (events, sent) = receive(&mut db, &b, &repaired);
+    assert!(db.snapshot().balances().last_confirmed_at.unwrap() >= repair_started);
+    assert!(!db.snapshot().balances().repair_pending);
+    assert!(pending.balances().repair_pending, "an older snapshot stays immutable");
     assert!(matches!(
         events.as_slice(),
         [Event::Balance(BalanceEvent::SnapshotApplied {
@@ -365,6 +377,7 @@ fn missing_wallet_only_change_requests_full_even_when_trading_digest_matches() {
     assert_eq!(sent[0].data[0], 8);
     assert_eq!(sent[0].data.len(), 23);
     assert_eq!(d.balances.account_totals, AccountTotals::SharedUsd { available_usd: 8., wallet_usd: 10. });
+    assert!(d.snapshot().balances().repair_pending, "a wallet-only mismatch also needs repair");
     assert!(receive(&mut d, &client, &check).1.is_empty());
 
     let mut repaired = balance_rows(3, 13, &[]);
@@ -377,4 +390,45 @@ fn missing_wallet_only_change_requests_full_even_when_trading_digest_matches() {
     assert_eq!(receive(&mut d, &client, &build_balance_digest(2, 15, trading)).1.len(), 1);
     receive(&mut d, &client, &balance_rows(3, 1, &[]));
     assert_eq!(d.balances.account_totals, AccountTotals::Unknown);
+}
+
+#[test]
+fn new_session_or_core_drops_confirmation_before_applying_its_first_packet() {
+    let mut client = Client::new(dummy_client_cfg());
+    client.testing_set_domain_ready(true);
+    let mut d = EventDispatcher::new();
+    for (session, core) in [(1, 1), (2, 1), (2, 2)] {
+        client.testing_set_server_token(session);
+        client.testing_set_peer_app_tokens(core, core);
+        receive(&mut d, &client, &balance_rows(4, 1, &[]));
+        assert!(d.balances.last_confirmed_at.is_none());
+        assert!(!d.balances.repair_pending);
+        receive(&mut d, &client, &balance_rows(3, 2, &[]));
+        assert!(d.balances.last_confirmed_at.is_some());
+        let mismatch = digest(&d) ^ 1;
+        receive(&mut d, &client, &build_balance_digest(3, 3, mismatch));
+        assert!(d.balances.repair_pending);
+    }
+}
+
+#[test]
+fn only_a_fresh_agreement_can_clear_a_mismatch_without_a_full_snapshot() {
+    let mut client = Client::new(dummy_client_cfg());
+    client.testing_set_domain_ready(true);
+    let mut d = EventDispatcher::new();
+    seed_event_markets(&mut d, &["BTCUSDT"]);
+    let update = balance_rows(4, 2, &[("BTCUSDT", 77, 3.)]);
+    receive(&mut d, &client, &update);
+    let expected = digest(&d);
+    assert_eq!(d.balances.last_confirmed_at, None);
+    receive(&mut d, &client, &build_balance_digest(1, 3, expected ^ 1));
+    assert!(d.balances.repair_pending);
+    receive(&mut d, &client, &balance_rows(4, 4, &[]));
+    receive(&mut d, &client, &session_profit_payload(2, 5, &[]));
+    receive(&mut d, &client, &build_balance_digest(3, 3, expected));
+    assert!(d.balances.repair_pending);
+    assert_eq!(d.balances.last_confirmed_at, None);
+    receive(&mut d, &client, &build_balance_digest(4, 5, expected));
+    assert!(!d.balances.repair_pending);
+    assert!(d.balances.last_confirmed_at.is_some());
 }

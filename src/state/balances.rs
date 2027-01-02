@@ -7,6 +7,7 @@
 
 use crate::commands::balance::BalanceUpdate;
 use crate::state::epoch::epoch_is_ok;
+use std::time::Instant;
 
 // parity: HelpClasses.HashMix. Mix high double bits back into the low half.
 pub(crate) fn balance_hash_mix(hash: u64, value: u64) -> u64 {
@@ -65,13 +66,20 @@ impl GlobalBalance {
 /// Per-market rows are read from the live markets
 /// ([`crate::events::MoonStateSnapshot::markets`] /
 /// [`crate::state::markets::MarketHandle::balance_position`]); this state holds
-/// only the account-level totals.
+/// account-level totals and their confirmation status.
 #[derive(Debug, Clone, Default)]
 pub struct BalancesState {
     /// Trading balances and total PnL.
     pub global: GlobalBalance,
     /// Wallet scope and shared USD amounts for account summaries, independent of order sizing.
     pub account_totals: AccountTotals,
+    /// Local monotonic time of the last applied full snapshot or matching
+    /// digest on this connection. Use `Instant::elapsed` for its age.
+    /// This confirms agreement with the core, not a fresh exchange query.
+    pub last_confirmed_at: Option<Instant>,
+    /// A digest disagreed with the retained balances. The SDK requests repair
+    /// automatically. A full snapshot or a new matching digest clears this flag.
+    pub repair_pending: bool,
     /// Latest balance/digest epoch, used to ignore stale digests. Full snapshots
     /// reset it unconditionally; individual rows retain their own epoch gates.
     pub(crate) last_epoch: u16,
@@ -132,6 +140,16 @@ impl BalancesState {
         Self::default()
     }
 
+    pub(crate) fn confirm(&mut self) {
+        self.last_confirmed_at = Some(Instant::now());
+        self.repair_pending = false;
+    }
+
+    pub(crate) fn clear_confirmation(&mut self) {
+        self.last_confirmed_at = None;
+        self.repair_pending = false;
+    }
+
     /// Apply the account-level globals after the per-market balance apply ran on
     /// markets. `total_pnl` is
     /// [`crate::state::markets::MarketsState::sum_btc_total_profit`]
@@ -155,6 +173,9 @@ impl BalancesState {
             self.account_totals = upd.account_totals;
         }
         self.global.total_pnl = total_pnl;
+        if upd.cmd_id == 3 {
+            self.confirm();
+        }
         if upd.cmd_id == 3 || epoch_is_ok(self.last_epoch, upd.epoch) {
             self.last_epoch = upd.epoch;
         }

@@ -765,8 +765,15 @@ pub(super) fn take_queued_events_and_publish_snapshot(
     snapshot: &RwLock<Option<MoonClientSnapshot>>,
     state_changed: bool,
 ) -> Vec<crate::events::Event> {
+    // A soft rebind can keep both the server token and the authorized bit.
+    if !client.authorized || client.auth_status != AuthStatus::AuthDone || client.waiting_hello
+        || !client.domain_ready_for_typed_send()
+    {
+        dispatcher.invalidate_balance_confirmation();
+    }
+    let balance_changed = std::mem::take(&mut dispatcher.balance_status_changed);
     let events = dispatcher.take_queued_events();
-    if state_changed || !events.is_empty() {
+    if state_changed || balance_changed || !events.is_empty() {
         publish_snapshot_profiled(client, dispatcher, snapshot);
     }
     events
@@ -3219,6 +3226,69 @@ mod tests {
             sliced.len() + high.len() + low.len(),
             ExchangeKind::ALL.len()
         );
+    }
+
+    #[test]
+    fn silent_balance_checks_publish_and_reconnect_requires_new_confirmation() {
+        let mut client = ready_client();
+        client.authorized = true;
+        client.auth_status = AuthStatus::AuthDone;
+        client.need_connect = false;
+        client.server_token = 1;
+        client.peer_app_token = 1;
+        let mut d = crate::events::EventDispatcher::new();
+        let published = RwLock::new(None);
+        let tick = |client: &mut Client, d: &mut crate::events::EventDispatcher, check: Option<(u16, u64)>| {
+            if let Some((epoch, hash)) = check {
+                let mut packet = crate::commands::balance::build_balance_digest(epoch.into(), epoch, hash);
+                packet.truncate(21); // No session-profit extension.
+                ProtocolCore { client }.client_new_data(
+                    Command::Balance.to_byte(), packet, false, false, 1, &mut RunMode::new(d),
+                );
+            }
+            assert!(take_queued_events_and_publish_snapshot(client, d, &published, false).is_empty());
+            published.read().clone().unwrap()
+        };
+
+        let good = tick(&mut client, &mut d, Some((1, 0)));
+        let at = good.balances().last_confirmed_at.unwrap();
+        let bad = tick(&mut client, &mut d, Some((2, 1)));
+        assert_eq!(bad.revision(), good.revision() + 1);
+        assert_eq!(bad.balances().last_confirmed_at, Some(at));
+        assert!(bad.balances().repair_pending);
+        assert_eq!(tick(&mut client, &mut d, Some((2, 0))).revision(), bad.revision());
+        assert_eq!(tick(&mut client, &mut d, Some((3, 1))).revision(), bad.revision());
+
+        // A soft reconnect can keep the authorization bit, token, balances and epoch.
+        client.auth_status = AuthStatus::Offline;
+        let offline = tick(&mut client, &mut d, None);
+        assert_eq!(offline.balances().last_confirmed_at, None);
+        assert!(!offline.balances().repair_pending);
+        client.auth_status = AuthStatus::AuthDone;
+        assert_eq!(tick(&mut client, &mut d, Some((3, 0))).revision(), offline.revision());
+        let verified = tick(&mut client, &mut d, Some((4, 0)));
+        assert!(verified.balances().last_confirmed_at.is_some());
+        assert_eq!(verified.revision(), offline.revision() + 1);
+        assert_eq!(tick(&mut client, &mut d, Some((5, 0))).revision(), verified.revision() + 1);
+        client.authorized = false;
+        assert_eq!(tick(&mut client, &mut d, None).balances().last_confirmed_at, None);
+    }
+
+    #[test]
+    fn runtime_rebuild_invalidates_only_the_new_view_of_the_retained_balance() {
+        let mut dispatcher = crate::events::EventDispatcher::new();
+        dispatcher.balances.global.btc_balance_full = 123.;
+        dispatcher.balances.confirm();
+        dispatcher.balances.repair_pending = true;
+        let mut last = MoonClientSnapshot::new(1, Arc::new(dispatcher.snapshot()));
+        let held = last.state_arc();
+        last.invalidate_balance_confirmation();
+        assert_eq!(last.revision(), 2);
+        assert_eq!(last.balances().global().btc_balance_full, 123.);
+        assert_eq!(last.balances().last_confirmed_at, None);
+        assert!(!last.balances().repair_pending);
+        assert!(held.balances().last_confirmed_at.is_some());
+        assert!(held.balances().repair_pending);
     }
 
     #[test]

@@ -143,6 +143,8 @@ pub(crate) struct EventDispatcher {
     pub(crate) trades: CowState<TradesState>,
     pub(crate) account: CowState<AccountState>,
     pub(crate) balances: CowState<BalancesState>,
+    // Digests update the snapshot without producing a domain event.
+    pub(crate) balance_status_changed: bool,
     pub(crate) transfer_assets: CowState<TransferAssetsState>,
     pub(crate) coin_card_candles: CowState<crate::state::CoinCardCandlesState>,
     pub(crate) strats: CowState<StratsState>,
@@ -274,6 +276,7 @@ impl Default for EventDispatcher {
             trades: CowState::default(),
             account: CowState::default(),
             balances: CowState::default(),
+            balance_status_changed: false,
             transfer_assets: CowState::default(),
             coin_card_candles: CowState::default(),
             strats: CowState::default(),

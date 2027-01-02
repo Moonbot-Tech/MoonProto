@@ -33,6 +33,12 @@ impl MoonClientSnapshot {
         Self { revision, state }
     }
 
+    // A failed runtime leaves only the published view until its replacement finishes Init.
+    pub(super) fn invalidate_balance_confirmation(&mut self) {
+        Arc::make_mut(&mut self.state).clear_balance_confirmation();
+        self.revision = self.revision.saturating_add(1);
+    }
+
     /// Monotonic revision local to this `MoonClient` runtime.
     pub fn revision(&self) -> u64 {
         self.revision

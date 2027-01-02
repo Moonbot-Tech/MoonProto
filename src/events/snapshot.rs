@@ -141,6 +141,10 @@ impl MoonStateSnapshot {
         self.auth_info.is_some()
     }
 
+    pub(crate) fn clear_balance_confirmation(&mut self) {
+        self.balances.clear_confirmation();
+    }
+
     /// Read-only balance state.
     pub fn balances(&self) -> &BalancesState {
         &self.balances

@@ -249,6 +249,7 @@ impl EventDispatcher {
                 self.last_known_server_token, current_token);
         }
         if new_session || new_core {
+            self.invalidate_balance_confirmation();
             self.settings.linux_update = None;
             self.settings.test_update = None;
             self.settings.problems = Default::default();

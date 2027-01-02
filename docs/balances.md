@@ -60,6 +60,37 @@ both/long/short totals; Bybit, Gate, Bitget, OKX, and HyperLiquid put their
 aggregate value in `total_profit_b`. This is distinct from the resettable
 session profit described below.
 
+## Confirmation status
+
+Read the latest snapshot on your UI tick, including when no balance event arrived.
+
+```rust
+let Some(snapshot) = client.snapshot() else { return; };
+let balances = snapshot.balances();
+let age = balances.last_confirmed_at.map(|at| at.elapsed());
+if balances.repair_pending {
+    // Show a discrepancy even if the last successful check was recent.
+} else if let Some(age) = age {
+    // Apply the UI's freshness threshold to this duration.
+} else {
+    // No confirmation yet on this connection.
+}
+```
+
+- `last_confirmed_at` is a local monotonic `std::time::Instant`. A full balance
+  snapshot or a fresh matching digest confirms the retained data against the
+  core. This says nothing about the time of the core's last exchange query.
+- `repair_pending` becomes true on a mismatch, including a wallet-only mismatch.
+  The previous successful time stays available. A full snapshot or the next
+  matching digest clears the flag. Incremental updates, stale digests and
+  session profits never count as confirmation.
+- Reconnecting clears both indicators, even when the core keeps its session.
+  Retained amounts can remain visible. Wait for a new confirmation before
+  showing them as current. Snapshots acquired earlier keep their original values.
+
+Digest changes advance the published snapshot revision without emitting a
+balance event. No extra refresh request is needed for the indicator.
+
 ## Reading Current State
 
 ```rust

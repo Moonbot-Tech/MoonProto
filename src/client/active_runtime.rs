@@ -1240,6 +1240,9 @@ fn supervise_runtime_loop(
                     status.state = StartupState::Reconnecting;
                     status.reconnect_count = status.reconnect_count.saturating_add(1);
                 }
+                if let Some(last) = snapshot.write().as_mut() {
+                    last.invalidate_balance_confirmation();
+                }
                 let _ = lifecycle_tx.send(LifecycleEvent::Reconnecting);
                 thread::sleep(MoonClient::runtime_restart_delay(panic_count));
             }
